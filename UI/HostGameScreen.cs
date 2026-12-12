@@ -83,6 +83,17 @@ public class HostGameScreen
     Label mapSizeLabel = new Label();
     Label executionHint = new Label();
 
+    // Map styles: style picker, seed, reroll and a live preview of the map these settings make.
+    Label mapStyleLabel = new Label();
+    ComboView mapStyleComboView = new ComboView();
+    Label mapSeedLabel = new Label();
+    TextBox mapSeedTextBox = new TextBox();
+    Button rerollButton = new Button();
+    Image mapPreviewImage = new Image();
+    Label mapStyleHint = new Label();
+    Texture2D? mapPreviewTexture;
+    bool previewReady;
+
 
     public HostGameScreen(PlayGameMenu playGameMenu, Game game, Grid grid)
     {
@@ -116,6 +127,25 @@ public class HostGameScreen
 
     public void LoadContent()
     {
+        mapStyleLabel.Text = "Map style";
+        mapStyleComboView.Id = "mapStyleComboView";
+        foreach (string style in MapStyles.ALL)
+            mapStyleComboView.Widgets.Add(new Label() { Text = style });
+        mapStyleComboView.SelectedIndex = 0;
+        mapStyleComboView.SelectedIndexChanged += (s, a) => refreshMapPreview();
+        mapSeedLabel.Text = "Seed";
+        mapSeedTextBox.Id = "mapSeedTextBox";
+        mapSeedTextBox.Text = "" + MapStyles.NewSeed();
+        mapSeedTextBox.TextChanged += (s, a) => refreshMapPreview();
+        rerollButton.Id = "rerollButton";
+        rerollButton.Content = new Label { Text = "Reroll", HorizontalAlignment = HorizontalAlignment.Center };
+        rerollButton.Click += (s, a) =>
+        {
+            mapSeedTextBox.Text = "" + MapStyles.NewSeed();   // TextChanged redraws the preview
+        };
+        foreach (TextBox box in new[] { mapWidthTextBox, mapHeightTextBox, numberOfIslandsTextBox, numberOfBurbsTextBox })
+            box.TextChanged += (s, a) => refreshMapPreview();
+
         hostSettingsLabel.Id = "hostSettingsLabel";
         hostSettingsLabel.Text = "Host and Game Settings";
 
@@ -324,8 +354,8 @@ public class HostGameScreen
     {
         VerticalStackPanel verticalStackPanel = (VerticalStackPanel)grid.Widgets[0];
         // Visual only: a smaller logo and one card with the same fields, grouped and hinted.
-        gcImage.Width = 420;
-        gcImage.Height = 130;
+        gcImage.Width = 320;
+        gcImage.Height = 99;   // map styles: a little smaller, to leave room for the map preview
         gcImage.HorizontalAlignment = HorizontalAlignment.Center;
         verticalStackPanel.Widgets.Add(gcImage);
         gcImage.Visible = true;
@@ -351,10 +381,11 @@ public class HostGameScreen
         left.Widgets.Add(FormKit.Row(column, FormKit.WithHint(humanPlayersLabel, "1 to 4"), humanPlayersTextBox));
         left.Widgets.Add(FormKit.Row(column, FormKit.WithHint(standaloneServerLabel, "Host only, don't play", below: true), standaloneServerCheckButton, 48));
         left.Widgets.Add(FormKit.Section("MAP", 12));
+        left.Widgets.Add(FormKit.Row(column, mapStyleLabel, mapStyleComboView));
         mapSizeLabel.Text = "Width x height";
         left.Widgets.Add(FormKit.Row(column, FormKit.WithHint(mapSizeLabel, "25 to 100 hexes"),
             FormKit.Inline(mapWidthTextBox, new Label { Text = "×", TextColor = Theme.Muted }, mapHeightTextBox)));
-        left.Widgets.Add(FormKit.Row(column, FormKit.WithHint(numberOfIslandsLabel, "1 to 5"), numberOfIslandsTextBox));
+        left.Widgets.Add(FormKit.Row(column, FormKit.WithHint(numberOfIslandsLabel, "1 to 5, Classic only"), numberOfIslandsTextBox));
         left.Widgets.Add(FormKit.Row(column, FormKit.WithHint(numberOfBurbsLabel, "target, 0 to 99"), numberOfBurbsTextBox));
         left.Widgets.Add(FormKit.Row(column, nativesLabel, nativesCheckButton));
         // keep the width and height labels in the hide/show bookkeeping (their text names the field in error messages)
@@ -385,10 +416,46 @@ public class HostGameScreen
         columns.Widgets.Add(right);
         card.Widgets.Add(columns);
 
+        // Map styles: the preview strip, the map these settings will make, with its seed.
         card.Widgets.Add(FormKit.Divider(2 * column + 40));
+        var strip = new HorizontalStackPanel { Spacing = 20, Margin = new Thickness(0, 4, 0, 0) };
+        var previewFrame = new Panel
+        {
+            Width = 150, Height = 150,
+            Background = new SolidBrush(new Color(14, 17, 22)),
+            Border = new SolidBrush(Theme.LineStrong),
+            BorderThickness = new Thickness(1),
+        };
+        mapPreviewImage.RemoveFromParent();
+        mapPreviewImage.HorizontalAlignment = HorizontalAlignment.Center;
+        mapPreviewImage.VerticalAlignment = VerticalAlignment.Center;
+        previewFrame.Widgets.Add(mapPreviewImage);
+        strip.Widgets.Add(previewFrame);
+        var previewSide = new VerticalStackPanel { Width = column };
+        previewSide.Widgets.Add(FormKit.Section("MAP PREVIEW"));
+        mapStyleHint.RemoveFromParent();
+        FormKit.HintStyle(mapStyleHint);
+        mapStyleHint.Wrap = true;
+        mapStyleHint.Width = column;
+        previewSide.Widgets.Add(mapStyleHint);
+        rerollButton.RemoveFromParent();
+        FormKit.Button(rerollButton, "REROLL", primary: false);
+        previewSide.Widgets.Add(FormKit.Row(column, FormKit.WithHint(mapSeedLabel, "same seed, same map"),
+            FormKit.Inline(mapSeedTextBox, rerollButton)));
+        previewSide.Widgets.Add(FormKit.Hint("Home bases in team colours, the capital in red, towns as dots."));
+        strip.Widgets.Add(previewSide);
+        // BACK / CONTINUE sit at the bottom right of the strip, saving a row of height.
         FormKit.Button(cancelButton, "BACK", primary: false);
         FormKit.Button(okButton, "CONTINUE", primary: true);
-        card.Widgets.Add(FormKit.Buttons(cancelButton, okButton));
+        var buttons = FormKit.Buttons(cancelButton, okButton);
+        buttons.VerticalAlignment = VerticalAlignment.Bottom;
+        var buttonsBox = new Panel { Width = 2 * column + 40 - 150 - 20 - column - 20, Height = 150 };
+        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+        buttonsBox.Widgets.Add(buttons);
+        strip.Widgets.Add(buttonsBox);
+        card.Widgets.Add(strip);
+        previewReady = true;
+        refreshMapPreview();
         verticalStackPanel.Widgets.Add(card);
 
         verticalStackPanel.AcceptsKeyboardFocus = true;
@@ -408,6 +475,8 @@ public class HostGameScreen
         foreach (TextBox textBox in new[] { portTextBox, humanPlayersTextBox, numberOfIslandsTextBox, numberOfBurbsTextBox,
                                             startingMoneyTextBox, numberOfTurnsTextBox, timedSecondsTextBox })
             FormKit.Input(textBox, 84);
+        FormKit.Input(mapSeedTextBox, 120);
+        FormKit.Select(mapStyleComboView, 200);
         FormKit.Input(mapWidthTextBox, 62);
         FormKit.Input(mapHeightTextBox, 62);
         foreach (ComboView combo in new[] { visibilityComboView, executionComboView, scoringOptionComboView,
@@ -432,6 +501,7 @@ public class HostGameScreen
 
     public void hide()
     {
+        previewReady = false;
         hostSettingsLabel.Visible = false;
         portLabel.Visible = false;
         portTextBox.Visible = false;
@@ -517,6 +587,40 @@ public class HostGameScreen
         card = null;
     }
 
+    // Map styles: rebuild the preview from the current boxes (quietly skipped while a box holds a
+    // value out of range, e.g. half-typed).
+    private void refreshMapPreview()
+    {
+        string style = (mapStyleComboView.SelectedItem as Label)?.Text ?? MapStyles.CLASSIC;
+        mapStyleHint.Text = MapStyles.Describe(style);
+        if (!previewReady)
+            return;
+        try
+        {
+            if (!int.TryParse(mapWidthTextBox.Text, out int width) || width < 25 || width > 100) return;
+            if (!int.TryParse(mapHeightTextBox.Text, out int height) || height < 25 || height > 100) return;
+            if (!int.TryParse(numberOfIslandsTextBox.Text, out int islands) || islands < 1 || islands > 5) return;
+            if (!int.TryParse(numberOfBurbsTextBox.Text, out int burbs) || burbs < 0 || burbs > 99) return;
+            if (!long.TryParse(mapSeedTextBox.Text?.Trim(), out long seed) || seed == 0) return;
+            GameSettings settings = new GameSettings
+            {
+                Width = width, Height = height, NumberOfIslands = islands, NumberOfBurbs = burbs,
+                MapStyle = style, MapSeed = seed, Visibility = VISIBILITY_OMNISCIENT,
+            };
+            Map map = Map.CreatePreview(settings);
+            Texture2D texture = MapPreview.Render(game.GraphicsDevice, map, 146);
+            mapPreviewImage.Renderable = new TextureRegion(texture);
+            mapPreviewImage.Width = texture.Width;
+            mapPreviewImage.Height = texture.Height;
+            mapPreviewTexture?.Dispose();
+            mapPreviewTexture = texture;
+        }
+        catch (Exception ex)
+        {
+            Globals.Log("refreshMapPreview(): " + ex.Message);
+        }
+    }
+
     private void cancelButtonClicked(object? sender, EventArgs e)
     {
         this.hide();
@@ -550,6 +654,9 @@ public class HostGameScreen
         gameSettings.ScoringOption = ((Label)scoringOptionComboView.SelectedItem).Text;
         gameSettings.UnitPalette = ((Label)unitsComboView.SelectedItem).Text;
         gameSettings.ResourceMode = ((Label)resourcesComboView.SelectedItem).Text;
+        // Map styles: the chosen style and seed (a seed that isn't a number gets a fresh one).
+        gameSettings.MapStyle = (mapStyleComboView.SelectedItem as Label)?.Text ?? MapStyles.CLASSIC;
+        gameSettings.MapSeed = long.TryParse(mapSeedTextBox.Text?.Trim(), out long seed) && seed != 0 ? seed : MapStyles.NewSeed();
         if (nativesCheckButton.IsChecked)
             gameSettings.HasNatives = true;
         else
