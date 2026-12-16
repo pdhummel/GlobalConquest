@@ -117,12 +117,10 @@ public class Textures
         Texture2D greyInfantry = game.Content.Load<Texture2D>("grey-infantry-48x48");
         units["grey-infantry"] = greyInfantry;
 
-        // TODO: create new icon for dug-in infantry
-        units["magenta-dug-in-infantry"] = magentaInfantry;
-        units["amber-dug-in-infantry"] = amberInfantry;
-        units["ocher-dug-in-infantry"] = ocherInfantry;
-        units["cyan-dug-in-infantry"] = cyanInfantry;
-        units["grey-dug-in-infantry"] = greyInfantry;
+        // Visual only: dug-in infantry has its own token (a sandbag wall), replacing the TODO
+        // that reused the plain infantry picture.
+        foreach (string c in new[] { "magenta", "amber", "ocher", "cyan", "grey" })
+            units[c + "-dug-in-infantry"] = game.Content.Load<Texture2D>(c + "-dug-in-infantry-48x48");
 
         Texture2D magentaComcen = game.Content.Load<Texture2D>("magenta-comcen-48x48");
         units["magenta-comcen"] = magentaComcen;
@@ -241,6 +239,17 @@ public class Textures
 
         Texture2D ceaseFireTexture = game.Content.Load<Texture2D>("cease-fire");
         textures["cease-fire"] = ceaseFireTexture;
+        // Visual only: the black line-art treaty icons vanish on the dark faction cards, so the
+        // same keys now point at round badges with the drawing in white (art-src/make_art.py).
+        textures["war"] = game.Content.Load<Texture2D>("treaty-war");
+        textures["cease-fire"] = game.Content.Load<Texture2D>("treaty-cease-fire");
+        textures["alliance"] = game.Content.Load<Texture2D>("treaty-alliance");
+        textures["team-mates"] = game.Content.Load<Texture2D>("treaty-team-mates");
+        // Visual only: hourglass badge beside a plane that has flown and is grounded.
+        textures["plane-grounded"] = game.Content.Load<Texture2D>("plane-grounded");
+        // Visual only: hit burst for combat on the map, and a white hex outline for path ends.
+        textures["fx-burst"] = game.Content.Load<Texture2D>("fx-burst");
+        textures["hex-outline-white"] = game.Content.Load<Texture2D>("hex-outline-white");
         textures[RESOURCE_MINERAL_DEPOSITS] =  game.Content.Load<Texture2D>("gold-mining-cart");
         textures[RESOURCE_FUEL] =  game.Content.Load<Texture2D>("oil");
 

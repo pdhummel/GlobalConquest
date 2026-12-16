@@ -265,12 +265,111 @@ def sheet(path):
     print("wrote", path)
 
 
+# ----------------------------------------------------------------------------- app icon
+
+def app_icon(size=256):
+    """The window, taskbar and program icon (replaces MonoGame's default logo): "GC" in the
+    logo's slab lettering, gold-to-red gradient and burnt-red depth, on a dark rounded tile
+    with a faint globe behind it."""
+    import math
+    import numpy as np
+    from PIL import ImageFont
+    k = 4
+    S = size * k
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    r_tile = S * 0.22
+    d.rounded_rectangle([S * 0.02, S * 0.02, S * 0.98, S * 0.98], radius=r_tile, fill=(18, 22, 28, 255))
+    d.rounded_rectangle([S * 0.02, S * 0.02, S * 0.98, S * 0.98], radius=r_tile,
+                        outline=(58, 65, 77, 255), width=int(S * 0.012))
+    # faint globe behind the letters
+    cx = cy = S / 2
+    R = S * 0.40
+    g = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(g)
+    line = (60, 110, 160, 150)
+    w = max(int(S * 0.012), 1)
+    gd.ellipse([cx - R, cy - R, cx + R, cy + R], outline=line, width=w)
+    gd.ellipse([cx - R * 0.5, cy - R, cx + R * 0.5, cy + R], outline=line, width=w)
+    gd.line([cx, cy - R, cx, cy + R], fill=line, width=w)
+    for fy in (-0.5, 0.0, 0.5):
+        y = cy + R * fy
+        half = R * math.sqrt(1 - fy * fy)
+        gd.line([cx - half, y, cx + half, y], fill=line, width=w)
+    img = Image.alpha_composite(img, g)
+    # GC in the logo's slab face
+    slab = os.path.join(FONT_DIR, "AlfaSlabOne-Regular.ttf")
+    font = ImageFont.truetype(slab, int(S * 0.50))
+    text, sp = "GC", int(S * 0.005)
+    tw = _spaced_width(text, font, sp)
+    bbox = font.getbbox(text)
+    th = bbox[3] - bbox[1]
+    x0 = (S - tw) / 2 - S * 0.015
+    y0 = (S - th) / 2 - bbox[1] - S * 0.02
+    sh = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    _spaced(ImageDraw.Draw(sh), (x0 + S * 0.03, y0 + S * 0.04), text, font, sp, (0, 0, 0, 170))
+    img = Image.alpha_composite(img, sh.filter(ImageFilter.GaussianBlur(S * 0.02)))
+    d = ImageDraw.Draw(img)
+    steps = 8
+    for i in range(steps, 0, -1):
+        t = i / steps
+        col = mix((142, 36, 20), (62, 15, 8), t)
+        off = i * S * 0.0045
+        _spaced(d, (x0 + off, y0 + off), text, font, sp, col + (255,))
+    mask = Image.new("L", (S, S), 0)
+    _spaced(ImageDraw.Draw(mask), (x0, y0), text, font, sp, 255)
+    mb = mask.getbbox()
+    stops = [(0.0, (255, 210, 74)), (0.40, (255, 154, 38)), (0.78, (232, 70, 30)), (1.0, (184, 38, 26))]
+    ys = np.clip((np.arange(S) - mb[1]) / max(1, mb[3] - mb[1]), 0, 1)
+    grad = np.zeros((S, S, 3), np.float32)
+    for a, b in zip(stops[:-1], stops[1:]):
+        sel = (ys >= a[0]) & (ys <= b[0])
+        t = ((ys[sel] - a[0]) / (b[0] - a[0]))[:, None]
+        grad[sel, :] = (np.array(a[1]) * (1 - t) + np.array(b[1]) * t)[:, None, :]
+    face = Image.fromarray(grad.astype(np.uint8), "RGB").convert("RGBA")
+    face.putalpha(mask)
+    img = Image.alpha_composite(img, face)
+    return img.resize((size, size), Image.LANCZOS)
+
+
+def _save_bmp_v5(img, path):
+    """32-bit BMP with a BITMAPV5HEADER and an explicit alpha mask, like the original Icon.bmp,
+    so the window icon keeps its transparency."""
+    import struct
+    img = img.convert("RGBA")
+    w, h = img.size
+    raw = img.tobytes("raw", "BGRA")
+    rows = [raw[y * w * 4:(y + 1) * w * 4] for y in range(h)]
+    pixels = b"".join(reversed(rows))          # bottom-up
+    header_size = 124
+    offset = 14 + header_size
+    file_header = struct.pack("<2sIHHI", b"BM", offset + len(pixels), 0, 0, offset)
+    v5 = struct.pack("<IiiHHIIiiII", header_size, w, h, 1, 32, 3, len(pixels), 2835, 2835, 0, 0)
+    v5 += struct.pack("<IIII", 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000)   # R G B A masks
+    v5 += b"BGRs"                               # LCS_sRGB colour space
+    v5 += b"\x00" * 36                          # endpoints (unused for sRGB)
+    v5 += struct.pack("<III", 0, 0, 0)          # gamma
+    v5 += struct.pack("<IIII", 4, 0, 0, 0)      # intent, profile data, profile size, reserved
+    assert len(v5) == header_size
+    with open(path, "wb") as f:
+        f.write(file_header + v5 + pixels)
+
+
+def write_app_icon(folder):
+    big = app_icon(256)
+    _save_bmp_v5(big, os.path.join(folder, "Icon.bmp"))
+    sizes = [16, 24, 32, 48, 64, 96, 128, 256]
+    big.save(os.path.join(folder, "Icon.ico"), sizes=[(n, n) for n in sizes])
+    print("wrote Icon.bmp and Icon.ico to", folder)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--icons", choices=["tile", "badge", "ink"])
     ap.add_argument("--out")
     ap.add_argument("--sheet")
     ap.add_argument("--menu", help="write the logo and menu backdrop into this folder")
+    ap.add_argument("--app-icon", help="write Icon.bmp and Icon.ico (window and program icon) into this folder")
     a = ap.parse_args()
     if a.sheet:
         sheet(a.sheet)
@@ -279,6 +378,8 @@ def main():
         for name, img in build(a.icons).items():
             img.save(os.path.join(a.out, name + ".png"))
         print("wrote icons to", a.out)
+    if a.app_icon:
+        write_app_icon(a.app_icon)
     if a.menu:
         logo().save(os.path.join(a.menu, "GC-cropped-intro_000.png"))
         menu_backdrop().save(os.path.join(a.menu, "menu-backdrop.png"))

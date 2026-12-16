@@ -25,19 +25,21 @@ public class BurbWindow
         {
             Title = "Burbs"
         };
+        // Visual only: no grid lines, muted column headings, striped rows, pictures and colours.
         Grid grid = new Grid()
         {
-            ShowGridLines = true,
-            ColumnSpacing = 8,
-            RowSpacing = 8,
+            ShowGridLines = false,
+            ColumnSpacing = 14,
+            RowSpacing = 2,
+            Padding = new Thickness(6, 4, 6, 6),
         };
         window.Content = grid;
         // Burb Name    Location       Type    Owner    Action
-        addLabelToGrid(grid, 0, 0, "Burb Name");
-        addLabelToGrid(grid, 0, 1, "Location");
-        addLabelToGrid(grid, 0, 2, "Type");
-        addLabelToGrid(grid, 0, 3, "Owner");
-        addLabelToGrid(grid, 0, 4, "Action");
+        addHeaderToGrid(grid, 0, 0, "NAME");
+        addHeaderToGrid(grid, 0, 1, "HEX");
+        addHeaderToGrid(grid, 0, 2, "TYPE");
+        addHeaderToGrid(grid, 0, 3, "OWNER");
+        addHeaderToGrid(grid, 0, 4, "");
 
         window.Closed += (s, a) =>
         {
@@ -46,6 +48,7 @@ public class BurbWindow
 
         addBurbRows(mainGameScreen, window, grid);
         FormKit.Restyle(window.Content);   // visual only: setup-screen look for boxes and buttons
+        styleButtons(grid);
         window.ShowModal(mainGameScreen.grid.Desktop);
         window.AcceptsKeyboardFocus = true;
         window.SetKeyboardFocus();
@@ -79,10 +82,7 @@ public class BurbWindow
         Player player = mainGameScreen.gcGame.identifySelf();
         GameState gameState = mainGameScreen.gcGame.Client.GameState;
         Faction faction = gameState.Factions.ColorToFaction[player.FactionColor];
-        addLabelToGrid(grid, row, 0, burb.Name);
-        addLabelToGrid(grid, row, 1, mapHex.X + "," + mapHex.Y);
-        addLabelToGrid(grid, row, 2, burb.Type);
-        addLabelToGrid(grid, row, 3, burb.OwnerColor);
+        addRowCells(mainGameScreen, grid, row, mapHex, burb);
 
         if (player.FactionColor.Equals(burb.OwnerColor) && faction.Money > 0)
         {
@@ -144,6 +144,99 @@ public class BurbWindow
         }
 
 
+    }
+
+    // ------------------------------------------------------------------ visual only
+    private static Color ownerColor(string? color)
+    {
+        switch (color)
+        {
+            case AMBER: return Theme.Amber;
+            case OCHER: return Theme.Ocher;
+            case MAGENTA: return Theme.Magenta;
+            case CYAN: return Theme.Cyan;
+            default: return Theme.Muted;
+        }
+    }
+
+    private static string title(string? text) =>
+        string.IsNullOrEmpty(text) ? "" : char.ToUpperInvariant(text[0]) + text.Substring(1);
+
+    private void addHeaderToGrid(Grid grid, int row, int col, string text)
+    {
+        Label l = new Label { Text = text, TextColor = Theme.Muted, Margin = new Thickness(0, 0, 0, 4) };
+        if (Theme.HeadingSemi(13) != null) l.Font = Theme.HeadingSemi(13);
+        Grid.SetRow(l, row);
+        Grid.SetColumn(l, col);
+        grid.Widgets.Add(l);
+    }
+
+    private void addRowCells(MainGameScreen mainGameScreen, Grid grid, int row, MapHex mapHex, Burb burb)
+    {
+        // light stripe behind every other row
+        if (row % 2 == 1)
+        {
+            Panel stripe = new Panel { Background = new SolidBrush(Color.White * 0.04f) };
+            Grid.SetRow(stripe, row);
+            Grid.SetColumn(stripe, 0);
+            Grid.SetColumnSpan(stripe, 6);
+            grid.Widgets.Add(stripe);
+        }
+        Label name = new Label { Text = burb.Name, TextColor = Theme.Text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
+        if (Theme.BodySemi(15) != null) name.Font = Theme.BodySemi(15);
+        Grid.SetRow(name, row);
+        Grid.SetColumn(name, 0);
+        grid.Widgets.Add(name);
+
+        Label hex = new Label { Text = mapHex.X + ", " + mapHex.Y, TextColor = Theme.Muted, VerticalAlignment = VerticalAlignment.Center };
+        if (Theme.Body(13) != null) hex.Font = Theme.Body(13);
+        Grid.SetRow(hex, row);
+        Grid.SetColumn(hex, 1);
+        grid.Widgets.Add(hex);
+
+        HorizontalStackPanel type = new HorizontalStackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        string textureKey = BURB_METROPLEX.Equals(burb.Type) ? burb.Color + "-metro" : burb.Type;
+        var textures = mainGameScreen.gcGame.GetTextures();
+        if (textureKey != null && textures.ContainsKey(textureKey))
+            type.Widgets.Add(new Image { Renderable = new Myra.Graphics2D.TextureAtlases.TextureRegion(textures[textureKey]), Width = 26, Height = 26 });
+        Label typeLabel = new Label { Text = title(burb.Type), TextColor = Theme.TextSoft, VerticalAlignment = VerticalAlignment.Center };
+        if (Theme.Body(14) != null) typeLabel.Font = Theme.Body(14);
+        type.Widgets.Add(typeLabel);
+        Grid.SetRow(type, row);
+        Grid.SetColumn(type, 2);
+        grid.Widgets.Add(type);
+
+        HorizontalStackPanel owner = new HorizontalStackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        owner.Widgets.Add(new Panel { Width = 10, Height = 10, Background = new SolidBrush(ownerColor(burb.OwnerColor)), VerticalAlignment = VerticalAlignment.Center });
+        Label ownerLabel = new Label { Text = burb.OwnerColor == null ? "none" : title(burb.OwnerColor), TextColor = ownerColor(burb.OwnerColor), VerticalAlignment = VerticalAlignment.Center };
+        if (Theme.BodySemi(14) != null) ownerLabel.Font = Theme.BodySemi(14);
+        owner.Widgets.Add(ownerLabel);
+        Grid.SetRow(owner, row);
+        Grid.SetColumn(owner, 3);
+        grid.Widgets.Add(owner);
+    }
+
+    // Build is the main action (filled), Transfer $ is secondary (outlined).
+    private void styleButtons(Grid grid)
+    {
+        foreach (Widget widget in grid.Widgets)
+        {
+            if (widget is not Button button || button.Id == null)
+                continue;
+            bool build = button.Id.StartsWith("buildButton");
+            button.Background = new SolidBrush(build ? Theme.MenuSelect : new Color(38, 45, 57));
+            button.OverBackground = new SolidBrush(build ? new Color(214, 96, 34) : new Color(58, 67, 82));
+            button.Border = build ? null : new SolidBrush(Theme.LineStrong);
+            button.BorderThickness = new Thickness(build ? 0 : 1);
+            button.Padding = new Thickness(10, 2, 10, 2);
+            button.Margin = new Thickness(0, 2, 0, 2);
+            if (button.Content is Label label)
+            {
+                label.Width = null;
+                label.TextColor = Theme.Text;
+                if (Theme.BodySemi(14) != null) label.Font = Theme.BodySemi(14);
+            }
+        }
     }
 
     private void addLabelToGrid(Grid grid, int row, int col, string labelText)

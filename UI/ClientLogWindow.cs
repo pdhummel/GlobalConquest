@@ -22,21 +22,30 @@ public class ClientLogWindow
         {
             Title = "Client Log"
         };
+        // Visual only: no grid lines, muted headings, striped rows, and a scroll area so a long
+        // log stays on screen.
         Grid grid = new Grid()
         {
-            ShowGridLines = true,
-            ColumnSpacing = 8,
-            RowSpacing = 8,
+            ShowGridLines = false,
+            ColumnSpacing = 14,
+            RowSpacing = 2,
+            Padding = new Thickness(6, 4, 10, 6),
         };
-        window.Content = grid;
+        int eventCount = mainGameScreen.gcGame.GamePlayEvents.Count;
+        window.Content = new ScrollViewer
+        {
+            Content = grid,
+            Height = Math.Min(60 + eventCount * 24, 520),
+            MinWidth = 520,
+        };
         grid.ColumnsProportions.Add(new Proportion(ProportionType.Auto));
         grid.ColumnsProportions.Add(new Proportion(ProportionType.Auto));
         grid.ColumnsProportions.Add(new Proportion(ProportionType.Auto));
         grid.ColumnsProportions.Add(new Proportion(ProportionType.Auto));
-        addLabelToGrid(grid, 0, 0, "Turn");
-        addLabelToGrid(grid, 0, 1, "Round");
-        addLabelToGrid(grid, 0, 2, "Event");
-        addLabelToGrid(grid, 0, 3, "Location");
+        addHeaderToGrid(grid, 0, 0, "TURN");
+        addHeaderToGrid(grid, 0, 1, "ROUND");
+        addHeaderToGrid(grid, 0, 2, "EVENT");
+        addHeaderToGrid(grid, 0, 3, "LOCATION");
 
 
         window.Closed += (s, a) =>
@@ -68,11 +77,27 @@ public class ClientLogWindow
 
     private void addEventRow(MainGameScreen mainGameScreen, Window window, Grid grid, int row, GameEvent gameEvent)
     {
+        if (row % 2 == 1)
+        {
+            Panel stripe = new Panel { Background = new SolidBrush(Microsoft.Xna.Framework.Color.White * 0.04f) };
+            Grid.SetRow(stripe, row);
+            Grid.SetColumnSpan(stripe, 4);
+            grid.Widgets.Add(stripe);
+        }
         addLabelToGrid(grid, row, 0, "" + (gameEvent.Turn + 1));
         addLabelToGrid(grid, row, 1, "" + (gameEvent.Round + 1));
         addLabelToGrid(grid, row, 2, gameEvent.EventString);
         addLabelToGrid(grid, row, 3, gameEvent.GetLocation(true));
 
+    }
+
+    private void addHeaderToGrid(Grid grid, int row, int col, string text)
+    {
+        Label l = new Label { Text = text, TextColor = Theme.Muted, Margin = new Thickness(0, 0, 0, 4) };
+        if (Theme.HeadingSemi(13) != null) l.Font = Theme.HeadingSemi(13);
+        Grid.SetRow(l, row);
+        Grid.SetColumn(l, col);
+        grid.Widgets.Add(l);
     }
 
     private void addLabelToGrid(Grid grid, int row, int col, string labelText)

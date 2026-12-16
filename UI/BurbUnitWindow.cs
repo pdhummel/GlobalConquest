@@ -90,19 +90,23 @@ public class BurbUnitWindow
         {
             Title = "Build Unit"
         };
+        // Visual only: no grid lines; unit pictures, a header with the money, styled build keys.
         Grid grid = new Grid()
         {
-            ShowGridLines = true,
-            ColumnSpacing = 8,
-            RowSpacing = 8,
+            ShowGridLines = false,
+            ColumnSpacing = 10,
+            RowSpacing = 6,
+            Padding = new Thickness(6, 4, 6, 6),
         };
+        teamColor = factionThemeColor(faction.Color);
+        rowsWithButtons.Clear();
+        rowWidgets.Clear();
 
-        grid.ColumnsProportions.Add(new Proportion(ProportionType.Pixels, 125)); // units
-        grid.ColumnsProportions.Add(new Proportion(ProportionType.Pixels, 125)); // cost (City header)
-        grid.ColumnsProportions.Add(new Proportion(ProportionType.Pixels, 100));  // resource
-        grid.ColumnsProportions.Add(new Proportion(ProportionType.Pixels, 100)); // buttons
+        grid.ColumnsProportions.Add(new Proportion(ProportionType.Pixels, 190)); // units
+        grid.ColumnsProportions.Add(new Proportion(ProportionType.Pixels, 60)); // cost (City header)
+        grid.ColumnsProportions.Add(new Proportion(ProportionType.Pixels, 80));  // resource
+        grid.ColumnsProportions.Add(new Proportion(ProportionType.Auto)); // buttons
 
-        window.Content = grid;
         int costValue = 0;
         Dictionary<int, int> costByRow = new Dictionary<int, int>();
         Dictionary<int, string> resourceByRow = new Dictionary<int, string>();
@@ -111,18 +115,21 @@ public class BurbUnitWindow
         List<int> seaUnitRows = new List<int>();
         Dictionary<int, string> unitTypeByRow = new Dictionary<int, string>();
         int rowIndex = 0;
-        addLabelToGrid(grid, rowIndex, 0, "Burb:");
-        addLabelToGrid(grid, rowIndex++, 1, burb.Name);
-        addLabelToGrid(grid, rowIndex, 0, "Treasury:");
-        addLabelToGrid(grid, rowIndex++, 1, "" + faction.Money);
-        addLabelToGrid(grid, rowIndex, 0, "Burb Balance:");
-        addLabelToGrid(grid, rowIndex++, 1, "" + burb.Money);
-        rowIndex += 1;
+        // City name and money sit above the table (spanning them across grid columns left an
+        // empty band under the column headings).
+        VerticalStackPanel layout = new VerticalStackPanel { Spacing = 4, Padding = new Thickness(6, 4, 6, 0) };
+        layout.Widgets.Add(styledLabel(burb.Name, Theme.Text, Theme.Heading(24)));
+        HorizontalStackPanel money = new HorizontalStackPanel { Spacing = 8, Margin = new Thickness(0, 0, 0, 6) };
+        money.Widgets.Add(statTile("TREASURY", "" + faction.Money));
+        money.Widgets.Add(statTile("CITY BALANCE", "" + burb.Money));
+        layout.Widgets.Add(money);
+        layout.Widgets.Add(grid);
+        window.Content = layout;
 
-        addLabelToGrid(grid, rowIndex, 0, "Unit Type");
-        addLabelToGrid(grid, rowIndex, 1, "Cost");
-        addLabelToGrid(grid, rowIndex, 2, "Resource");
-        addLabelToGrid(grid, rowIndex++, 3, "Build:");
+        addHeaderToGrid(grid, rowIndex, 0, "UNIT");
+        addHeaderToGrid(grid, rowIndex, 1, "COST");
+        addHeaderToGrid(grid, rowIndex, 2, "NEEDS");
+        addHeaderToGrid(grid, rowIndex++, 3, "BUILD");
 
 
         rowIndex = addUnitRow(INFANTRY,  unitTypeByRow, 
@@ -177,6 +184,7 @@ public class BurbUnitWindow
         }
 
         FormKit.Restyle(window.Content);   // visual only: setup-screen look for boxes and buttons
+        styleBuildKeys(grid, directionToHighlight);
         window.ShowModal(mainGameScreen.grid.Desktop);
         window.AcceptsKeyboardFocus = true;
         window.SetKeyboardFocus();
@@ -212,9 +220,8 @@ public class BurbUnitWindow
         }
         rowNumbers.Add(rowIndex);
         unitTypeByRow[rowIndex] = unitType;
-        addLabelToGrid(grid, rowIndex, 0, unitType);
-        addLabelToGrid(grid, rowIndex, 1, "" + costValue);
-        addLabelToGrid(grid, rowIndex++, 2, resource);
+        addUnitCells(mainGameScreen, grid, rowIndex, unitType, costValue, resource);
+        rowIndex++;
         return rowIndex;
     }
 
@@ -245,8 +252,8 @@ public class BurbUnitWindow
             
             var label = new Label
             {
-                Text = directionToShortName[direction],
-                Width = 100,
+                Text = DIRECTION_CENTER.Equals(direction) ? "Center" : directionToShortName[direction],
+                Width = DIRECTION_CENTER.Equals(direction) ? 58 : 46,
                 Border = new SolidBrush("#808000FF"),
                 BorderThickness = new Thickness(2)
             };
@@ -274,6 +281,7 @@ public class BurbUnitWindow
 
             //Globals.Log("addPurchaseBuildButton(): " + "Build " + direction + ", row=" + row + ", column=" + "" + (2 + count));
             count += 1;
+            rowsWithButtons.Add(row);   // visual only
         }
     }
 
@@ -318,6 +326,155 @@ public class BurbUnitWindow
         action.Y = targetHex.Y;
         action.Cost = unitType.Cost;
         mainGameScreen.gcGame.Client.SendAction(player.Name, action);
+    }
+
+    // ------------------------------------------------------------------ visual only
+    private Color teamColor = Color.White;
+    private readonly HashSet<int> rowsWithButtons = new HashSet<int>();
+    private readonly Dictionary<int, List<Widget>> rowWidgets = new Dictionary<int, List<Widget>>();
+
+    private static Color factionThemeColor(string color)
+    {
+        switch (color)
+        {
+            case AMBER: return Theme.Amber;
+            case OCHER: return Theme.Ocher;
+            case MAGENTA: return Theme.Magenta;
+            case CYAN: return Theme.Cyan;
+            default: return Theme.Accent;
+        }
+    }
+
+    private static string unitDisplayName(string unitType)
+    {
+        switch (unitType)
+        {
+            case INFANTRY: return "Infantry";
+            case ARMOR: return "Armor";
+            case SUBMARINE: return "Submarine";
+            case BATTLESHIP: return "Battleship";
+            case AIRCRAFT_CARRIER: return "Aircraft Carrier";
+            case SPY: return "Spy";
+            case DECOY_COMMAND_CENTER: return "Decoy Command Center";
+            case COMMAND_CENTER: return "Command Center";
+            case AIRPLANE: return "Plane";
+            default: return unitType;
+        }
+    }
+
+    private static Label styledLabel(string text, Color color, FontStashSharp.SpriteFontBase? font)
+    {
+        Label l = new Label { Text = text, TextColor = color };
+        if (font != null) l.Font = font;
+        return l;
+    }
+
+    private static VerticalStackPanel statTile(string caption, string value)
+    {
+        VerticalStackPanel tile = new VerticalStackPanel
+        {
+            Padding = new Thickness(10, 4, 14, 5),
+            Background = new SolidBrush(Theme.Card),
+            Border = new SolidBrush(Theme.Line),
+            BorderThickness = new Thickness(1),
+        };
+        tile.Widgets.Add(styledLabel(caption, Theme.Muted, Theme.HeadingSemi(12)));
+        tile.Widgets.Add(styledLabel(value, Theme.Text, Theme.Heading(22)));
+        return tile;
+    }
+
+    private void addHeaderToGrid(Grid grid, int row, int col, string text)
+    {
+        Label l = styledLabel(text, Theme.Muted, Theme.HeadingSemi(13));
+        Grid.SetRow(l, row);
+        Grid.SetColumn(l, col);
+        grid.Widgets.Add(l);
+    }
+
+    private void addUnitCells(MainGameScreen mainGameScreen, Grid grid, int row, string unitType, int cost, string resource)
+    {
+        List<Widget> cells = new List<Widget>();
+        HorizontalStackPanel nameCell = new HorizontalStackPanel { Spacing = 8 };
+        Player player = mainGameScreen.gcGame.identifySelf();
+        string key = (player?.FactionColor ?? "") + "-" + unitType;
+        var textures = mainGameScreen.gcGame.GetTextures();
+        if (AIRPLANE.Equals(unitType))
+            key = (player?.FactionColor ?? "") + "-plane";
+        if (textures.ContainsKey(key))
+        {
+            Image icon = new Image
+            {
+                Renderable = new Myra.Graphics2D.TextureAtlases.TextureRegion(textures[key]),
+                Width = 30,
+                Height = 30,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            nameCell.Widgets.Add(icon);
+        }
+        Label name = styledLabel(unitDisplayName(unitType), Theme.Text, Theme.BodySemi(15));
+        name.VerticalAlignment = VerticalAlignment.Center;
+        nameCell.Widgets.Add(name);
+        Grid.SetRow(nameCell, row);
+        Grid.SetColumn(nameCell, 0);
+        grid.Widgets.Add(nameCell);
+        cells.Add(name);
+
+        Label costLabel = styledLabel("" + cost, Theme.Accent, Theme.Heading(18));
+        costLabel.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetRow(costLabel, row);
+        Grid.SetColumn(costLabel, 1);
+        grid.Widgets.Add(costLabel);
+        cells.Add(costLabel);
+
+        if (!string.IsNullOrEmpty(resource))
+        {
+            Label chip = styledLabel(resource.ToUpperInvariant(), new Color(110, 170, 240), Theme.BodySemi(12));
+            chip.Padding = new Thickness(5, 0, 5, 0);
+            chip.Background = new SolidBrush(new Color(110, 170, 240) * 0.18f);
+            chip.Border = new SolidBrush(new Color(110, 170, 240) * 0.7f);
+            chip.BorderThickness = new Thickness(1);
+            chip.VerticalAlignment = VerticalAlignment.Center;
+            chip.HorizontalAlignment = HorizontalAlignment.Left;
+            Grid.SetRow(chip, row);
+            Grid.SetColumn(chip, 2);
+            grid.Widgets.Add(chip);
+            cells.Add(chip);
+        }
+        rowWidgets[row] = cells;
+    }
+
+    // Build keys: dark keys edged in the team colour; the suggested side is gold. Rows the player
+    // cannot build right now (no key) are dimmed.
+    private void styleBuildKeys(Grid grid, string directionToHighlight)
+    {
+        Color gold = new Color(255, 215, 0);
+        foreach (Widget widget in grid.Widgets)
+        {
+            if (widget is Button button && button.Id != null && button.Id.StartsWith("buildButton"))
+            {
+                bool highlight = directionToHighlight != null && button.Id.EndsWith(directionToHighlight);
+                button.Background = new SolidBrush(highlight ? gold * 0.22f : new Color(38, 45, 57));
+                button.OverBackground = new SolidBrush(highlight ? gold * 0.35f : new Color(58, 67, 82));
+                button.PressedBackground = new SolidBrush(teamColor * 0.45f);
+                button.Border = new SolidBrush(highlight ? gold : teamColor * 0.65f);
+                button.BorderThickness = new Thickness(1);
+                button.Padding = new Thickness(4, 3, 4, 2);
+                button.VerticalAlignment = VerticalAlignment.Center;
+                if (button.Content is Label label)
+                {
+                    label.TextColor = highlight ? gold : Theme.Text;
+                    label.HorizontalAlignment = HorizontalAlignment.Center;
+                }
+            }
+        }
+        foreach (var entry in rowWidgets)
+        {
+            if (rowsWithButtons.Contains(entry.Key))
+                continue;
+            foreach (Widget w in entry.Value)
+                if (w is Label l)
+                    l.TextColor = l.TextColor * 0.45f;
+        }
     }
 
     private void addLabelToGrid(Grid grid, int row, int col, string labelText)

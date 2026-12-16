@@ -382,7 +382,7 @@ public class GameEvent
         EventString = "You Lost the Game.";
         Game.playSoundEffect(EventType);
         Game.addGamePlayEvent(this);
-        Game.MainGameScreen.showMessage(EventString);
+        Game.MainGameScreen.showGameOver("DEFEAT", EventString, false);   // visual only: end screen
     }
 
     public void playerWonGameHandler()
@@ -392,7 +392,7 @@ public class GameEvent
         //Game.playSoundEffect(EventType + "1");
         Game.playSoundEffect(EventType + "2");
         Game.addGamePlayEvent(this);
-        Game.MainGameScreen.showMessage(EventString);
+        Game.MainGameScreen.showGameOver("VICTORY", EventString, true);   // visual only: end screen
     }
 
     public void enemyPlayerLostGameHandler()
@@ -409,7 +409,7 @@ public class GameEvent
         Game.playSoundEffect(GAME_EVENT_PLAYER_LOST_GAME);
         EventString = GetEnemyColor() + " Won the Game.";
         Game.addGamePlayEvent(this);
-        Game.MainGameScreen.showMessage(EventString);
+        Game.MainGameScreen.showGameOver("DEFEAT", EventString, false);   // visual only: end screen
     }
 
     public void gameOverHandler()

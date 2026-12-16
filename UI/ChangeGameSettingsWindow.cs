@@ -293,6 +293,7 @@ public class ChangeGameSettingsWindow
         {
             Title = message
         };
+        FormKit.MessageCard(window, true);   // visual only
         window.ShowModal(grid.Desktop);
     }
 

@@ -96,6 +96,7 @@ public class ContextMenu
             Spacing = 4
         };
         menuContainer.Widgets.Add(verticalMenu);
+        decorateMenu(null, null, null);   // visual only
         MapPanel.Widgets.Add(menuContainer);
 
         foreach (MenuItem menuItem in menuItems)
@@ -360,6 +361,7 @@ public class ContextMenu
         verticalMenu.Items.Add(airplanesMenuItem);
 
         menuContainer.Widgets.Add(verticalMenu);
+        decorateMenu(DetailsPanelView.unitTypeDisplayName(unit.UnitType), unit.Color + "-" + unit.UnitType, unit.Color);   // visual only
 
         MapPanel.Widgets.Add(menuContainer);
         menuContainer.Left = gcGame.GameControl.currentMouseState.X;
@@ -423,6 +425,7 @@ public class ContextMenu
 
 
         menuContainer.Widgets.Add(verticalMenu);
+        decorateMenu(isBurb && mapHex.Burb != null && mapHex.Burb.Name != null ? mapHex.Burb.Name : "Hex " + mapHex.X + ", " + mapHex.Y, null, isBurb && mapHex.Burb != null ? mapHex.Burb.OwnerColor : null);   // visual only
 
         MapPanel.Widgets.Add(menuContainer);
         menuContainer.Left = gcGame.GameControl.currentMouseState.X;
@@ -634,6 +637,7 @@ public class ContextMenu
 
 
         menuContainer.Widgets.Add(verticalMenu);
+        decorateMenu(plane.TurnsUnavailable <= 0 ? "Plane · ready" : "Plane · grounded", plane.Color + "-plane", plane.Color);   // visual only
 
         MapPanel.Widgets.Add(menuContainer);
         menuContainer.Left = gcGame.GameControl.currentMouseState.X;
@@ -984,4 +988,58 @@ public class ContextMenu
     }
 
 
+
+    // ------------------------------------------------------------------ visual only
+    // Frames the menu as a card and puts a header on top naming what was clicked (picture,
+    // name, a strip in the owner's colour). The menu items and what they do are unchanged.
+    private void decorateMenu(string? title, string? textureKey, string? ownerColor)
+    {
+        if (menuContainer == null)
+            return;
+        Microsoft.Xna.Framework.Color strip = ownerColor switch
+        {
+            GameConstants.AMBER => Theme.Amber,
+            GameConstants.OCHER => Theme.Ocher,
+            GameConstants.MAGENTA => Theme.Magenta,
+            GameConstants.CYAN => Theme.Cyan,
+            _ => Theme.LineStrong,
+        };
+        menuContainer.Spacing = 0;
+        menuContainer.Background = new SolidBrush(Theme.Panel);
+        menuContainer.Border = new SolidBrush(Theme.LineStrong);
+        menuContainer.BorderThickness = new Thickness(1);
+        menuContainer.MinWidth = 170;
+        // only as big as its contents (the box stretched to fill the map once it had a background)
+        menuContainer.HorizontalAlignment = HorizontalAlignment.Left;
+        menuContainer.VerticalAlignment = VerticalAlignment.Top;
+        verticalMenu.Border = null;
+        verticalMenu.BorderThickness = new Thickness(0);
+        verticalMenu.Padding = new Thickness(2, 2, 2, 4);
+        verticalMenu.HorizontalAlignment = HorizontalAlignment.Stretch;
+        if (title == null)
+            return;
+        HorizontalStackPanel header = new HorizontalStackPanel
+        {
+            Spacing = 7,
+            Padding = new Thickness(7, 5, 10, 5),
+            Background = new SolidBrush(Theme.Card),
+            Border = new SolidBrush(strip),
+            BorderThickness = new Thickness(0, 2, 0, 0),
+        };
+        var textures = gcGame.GetTextures();
+        if (textureKey != null && textures.ContainsKey(textureKey))
+        {
+            header.Widgets.Add(new Image
+            {
+                Renderable = new TextureRegion(textures[textureKey]),
+                Width = 26,
+                Height = 26,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+        Label name = new Label { Text = title, TextColor = Theme.Text, VerticalAlignment = VerticalAlignment.Center };
+        if (Theme.HeadingSemi(18) != null) name.Font = Theme.HeadingSemi(18);
+        header.Widgets.Add(name);
+        menuContainer.Widgets.Insert(0, header);
+    }
 }

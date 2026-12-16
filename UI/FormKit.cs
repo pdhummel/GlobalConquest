@@ -199,6 +199,62 @@ public static class FormKit
     /// Only fill, border and padding change: texts, widths and text colours (for example the
     /// gold highlight on a build button) stay as the window set them.
     /// </summary>
+    /// <summary>
+    /// Visual only: turns a message box made as a window with only a title (the message) into a
+    /// card: the message as body text, an accent line on top and, if asked, an OK button that
+    /// closes it. The window is shown and closed exactly as before.
+    /// </summary>
+    public static void MessageCard(Window window, bool withOk)
+    {
+        string message = window.Title ?? "";
+        window.Title = "";
+        window.MinWidth = 340;
+        window.Border = new SolidBrush(Theme.Accent);
+        window.BorderThickness = new Thickness(0, 3, 0, 0);
+        VerticalStackPanel body = new VerticalStackPanel { Spacing = 12, Padding = new Thickness(18, 4, 18, 14) };
+        Label text = new Label { Text = message, Wrap = true, MaxWidth = 460, TextColor = Theme.Text };
+        if (Theme.BodySemi(17) != null) text.Font = Theme.BodySemi(17);
+        body.Widgets.Add(text);
+        if (withOk)
+        {
+            Button ok = new Button
+            {
+                Id = "okButton",
+                Content = new Label { Text = "OK", HorizontalAlignment = HorizontalAlignment.Center },
+                Width = 110,
+                HorizontalAlignment = HorizontalAlignment.Right,
+            };
+            ok.Click += (s, a) => window.Close();
+            body.Widgets.Add(ok);
+        }
+        window.Content = body;
+        Restyle(body);
+    }
+
+    /// <summary>
+    /// Visual only: gives Myra's built-in dialogs (the Save / Load file browser) the same look as
+    /// the game's own windows: themed inputs and buttons, OK as the main button, an accent line
+    /// on top. What the dialog does is unchanged.
+    /// </summary>
+    public static void ThemeDialog(Dialog dialog)
+    {
+        dialog.Border = new SolidBrush(Theme.Accent);
+        dialog.BorderThickness = new Thickness(0, 3, 0, 0);
+        Restyle(dialog.Content);
+        if (dialog.ButtonOk != null)
+        {
+            dialog.ButtonOk.Background = new SolidBrush(Theme.MenuSelect);
+            dialog.ButtonOk.Border = null;
+            dialog.ButtonOk.BorderThickness = new Thickness(0);
+            dialog.ButtonOk.Padding = new Thickness(14, 3, 14, 2);
+        }
+        if (dialog.ButtonCancel != null)
+        {
+            Restyle(dialog.ButtonCancel);
+            dialog.ButtonCancel.Padding = new Thickness(14, 3, 14, 2);
+        }
+    }
+
     public static void Restyle(Widget? widget)
     {
         switch (widget)

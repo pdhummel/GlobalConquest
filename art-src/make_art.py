@@ -47,7 +47,10 @@ NEW_ASSETS = ({"health-ring-sheet"}
               | {f"{d}-tab-{v}" for d in ("northEast", "northWest", "southEast", "southWest")
                  for v in ("white", "capital", "amber", "cyan", "magenta", "ocher")}
               | {f"{d}-dock-{v}" for d in ("north", "south", "northEast", "northWest", "southEast", "southWest")
-                 for v in ("white", "capital", "amber", "cyan", "magenta", "ocher")})
+                 for v in ("white", "capital", "amber", "cyan", "magenta", "ocher")}
+              | {"treaty-war", "treaty-cease-fire", "treaty-alliance", "treaty-team-mates", "plane-grounded",
+                 "fx-burst", "hex-outline-white"}
+              | {f"{c}-dug-in-infantry-48x48" for c in ("amber", "cyan", "magenta", "ocher", "grey")})
 
 
 def ring_box(r):
@@ -605,7 +608,7 @@ def badge(d, cx, cy, r, text, fill, fg, size):
     d.text((cx * SS, cy * SS + 0.3 * SS), text, font=font, fill=fg, anchor="mm")
 
 
-def unit_token(kind, color, style, transport=False, decoy=False):
+def unit_token(kind, color, style, transport=False, decoy=False, dug_in=False):
     img, d = _canvas(48, 48)
     fill = color
     rim = shade(color, 0.62)
@@ -644,6 +647,16 @@ def unit_token(kind, color, style, transport=False, decoy=False):
         badge(d, 38.5, 38.5, 6.6, "T", INK, fill, 8.5)
     if decoy:
         badge(d, 38.5, 9.5, 6.6, "D", (250, 250, 250), INK, 8.5)
+    if dug_in:
+        # a two-row sandbag wall across the lower face: the unit has dug in
+        bag, bag_dark = (222, 198, 146), (160, 132, 86)
+        rows = ((TOKEN_C + 9.6, (-12.6, -4.2, 4.2, 12.6)), (TOKEN_C + 4.4, (-8.4, 0.0, 8.4)))
+        for cy, xs in rows:
+            for dx in xs:
+                cx = TOKEN_C + dx
+                d.rounded_rectangle(P((cx - 4.5, cy - 2.9), (cx + 4.5, cy + 2.9)), radius=2.4 * SS,
+                                    fill=bag, outline=INK, width=int(0.9 * SS))
+                d.line(P((cx - 2.6, cy + 1.0), (cx + 2.6, cy + 1.0)), fill=bag_dark, width=int(0.7 * SS))
     return down(img, (48, 48))
 
 
@@ -679,6 +692,216 @@ def plane_sprite(color):
         sil_plane(d, (2.4 + dx) * SS, (1.2 + dy) * SS, 0.23 * SS, INK, None)
     sil_plane(d, 2.4 * SS, 1.2 * SS, 0.23 * SS, color, None)
     return down(img, (30, 26))
+
+
+# Treaty badges for the faction cards. The original icons (swords, cease-fire, alliance,
+# marriage) are black line art that vanishes on the dark cards, so each treaty gets a bold
+# symbol drawn here, in the token style: a round chip in the treaty's colour with a soft top
+# highlight, and a light symbol with an ink outline. The original PNGs are left as they are.
+TREATY_BADGES = {
+    "treaty-war": ("swords", (214, 64, 52)),
+    "treaty-cease-fire": ("flag", (88, 156, 228)),
+    "treaty-alliance": ("shields", (62, 170, 92)),
+    "treaty-team-mates": ("team", (224, 168, 44)),
+}
+
+LIGHT = (246, 247, 250)
+LIGHT_2 = (200, 208, 220)
+
+
+def _rot(pts, ang, cx, cy):
+    a = math.radians(ang)
+    ca, sa = math.cos(a), math.sin(a)
+    return [(cx + (x - cx) * ca - (y - cy) * sa, cy + (x - cx) * sa + (y - cy) * ca) for x, y in pts]
+
+
+def _sym_swords(d):
+    cx, cy = 28, 28
+    blade = [(25.6, 10), (28, 6), (30.4, 10), (30.4, 32), (25.6, 32)]
+    guard = [(20.5, 32), (35.5, 32), (35.5, 35.6), (20.5, 35.6)]
+    grip = [(26.5, 35.6), (29.5, 35.6), (29.5, 42.5), (26.5, 42.5)]
+    for ang in (-40, 40):
+        d.polygon(P(*_rot(blade, ang, cx, cy)), fill=LIGHT)
+        d.polygon(P(*_rot(guard, ang, cx, cy)), fill=(238, 192, 72))
+        d.polygon(P(*_rot(grip, ang, cx, cy)), fill=(160, 104, 56))
+        px, py = _rot([(28, 44.5)], ang, cx, cy)[0]
+        d.ellipse(P((px - 2.6, py - 2.6), (px + 2.6, py + 2.6)), fill=(238, 192, 72))
+
+
+def _sym_flag(d):
+    # white flag of truce on a pole
+    d.rounded_rectangle(P((17, 10), (20, 47)), radius=1.2 * SS, fill=LIGHT_2)
+    d.ellipse(P((16.3, 8), (20.7, 12.4)), fill=(236, 190, 70))
+    pts = [(20, 13)]
+    for i in range(0, 21):
+        x = 20 + i * 1.0
+        pts.append((x, 13 + 1.8 * math.sin(i / 20 * 2 * math.pi)))
+    for i in range(20, -1, -1):
+        x = 20 + i * 1.0
+        pts.append((x, 30 + 1.8 * math.sin(i / 20 * 2 * math.pi)))
+    d.polygon(P(*pts), fill=LIGHT)
+
+
+def _shield(cx, top, w, h):
+    """Heater shield: flat top, straight sides, curving to a point at the bottom."""
+    right = [(cx + w / 2, top)]
+    x0, y0 = cx + w / 2, top + 0.38 * h
+    x1, y1 = cx + w / 2, top + 0.80 * h      # curve control
+    x2, y2 = cx, top + h
+    for i in range(0, 17):
+        t = i / 16
+        right.append(((1 - t) ** 2 * x0 + 2 * (1 - t) * t * x1 + t * t * x2,
+                      (1 - t) ** 2 * y0 + 2 * (1 - t) * t * y1 + t * t * y2))
+    left = [(2 * cx - x, y) for x, y in reversed(right)]
+    return right + left[1:]
+
+
+def _sym_shields(d):
+    d.polygon(P(*_shield(22, 12, 18, 26)), fill=LIGHT_2)
+    d.polygon(P(*_shield(34, 17, 18, 26)), fill=LIGHT)
+    # a band across the front shield, in the treaty colour
+    d.rectangle(P((25.6, 22), (42.4, 26)), fill=(62, 170, 92))
+
+
+def _sym_team(d):
+    # two figures, shoulder to shoulder
+    for cx, top, col in ((22, 12.5, LIGHT_2), (34, 15.5, LIGHT)):
+        d.ellipse(P((cx - 5.2, top), (cx + 5.2, top + 10.4)), fill=col)
+        d.chord(P((cx - 10, top + 12), (cx + 10, top + 34)), 180, 360, fill=col)
+
+
+SYMBOLS = {"swords": _sym_swords, "flag": _sym_flag, "shields": _sym_shields, "team": _sym_team}
+
+
+def treaty_badge(symbol, color, size=56):
+    img, d = _canvas(size, size)
+    # chip: ink edge, rim in the treaty colour, darker face, soft top highlight
+    d.ellipse(P((1, 1), (size - 1, size - 1)), fill=INK)
+    d.ellipse(P((2.6, 2.6), (size - 2.6, size - 2.6)), fill=color)
+    d.ellipse(P((5.2, 5.2), (size - 5.2, size - 5.2)), fill=shade(color, 0.40))
+    hl = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    ImageDraw.Draw(hl).ellipse(P((10, 7), (46, 28)), fill=(255, 255, 255, 46))
+    hl = hl.filter(ImageFilter.GaussianBlur(2.0 * SS))
+    img = Image.alpha_composite(img, hl)
+    # symbol on its own layer, then an ink outline and a small drop shadow under it
+    sym = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    SYMBOLS[symbol](ImageDraw.Draw(sym))
+    alpha = sym.split()[3]
+    grown = alpha.filter(ImageFilter.MaxFilter(2 * int(1.1 * SS) + 1))
+    shadow = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    shadow.putalpha(grown.point(lambda v: v * 110 // 255))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(0.8 * SS))
+    img.alpha_composite(shadow, (0, int(1.0 * SS)))
+    ink = Image.new("RGBA", img.size, INK + (0,))
+    ink.putalpha(grown)
+    img = Image.alpha_composite(img, ink)
+    img = Image.alpha_composite(img, sym)
+    # keep everything inside the chip
+    mask = Image.new("L", img.size, 0)
+    ImageDraw.Draw(mask).ellipse(P((1, 1), (size - 1, size - 1)), fill=255)
+    out = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    out.paste(img, (0, 0), mask)
+    return down(out, (size, size))
+
+
+def plane_grounded_badge():
+    """Small hourglass badge drawn beside a plane that has flown and is grounded."""
+    img, d = _canvas(16, 16)
+    d.ellipse(P((0.5, 0.5), (15.5, 15.5)), fill=INK)
+    d.ellipse(P((1.6, 1.6), (14.4, 14.4)), fill=(60, 66, 78), outline=(250, 250, 250), width=int(1.0 * SS))
+    glass = (250, 250, 250)
+    d.polygon(P((5, 4.2), (11, 4.2), (8, 8)), fill=glass)
+    d.polygon(P((8, 8), (5, 11.8), (11, 11.8)), fill=glass)
+    d.line(P((4.6, 4.2), (11.4, 4.2)), fill=glass, width=int(1.0 * SS))
+    d.line(P((4.6, 11.8), (11.4, 11.8)), fill=glass, width=int(1.0 * SS))
+    return down(img, (16, 16))
+
+
+def _outlined(draw_fn, w, h, ink_px=1.0, shadow=True):
+    """Draw a symbol on its own layer, then add an ink outline and a soft drop shadow."""
+    img, _ = _canvas(w, h)
+    sym = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    draw_fn(ImageDraw.Draw(sym))
+    grown = sym.split()[3].filter(ImageFilter.MaxFilter(2 * int(ink_px * SS) + 1))
+    if shadow:
+        sh = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        sh.putalpha(grown.point(lambda v: v * 120 // 255))
+        sh = sh.filter(ImageFilter.GaussianBlur(0.9 * SS))
+        img.alpha_composite(sh, (int(0.6 * SS), int(1.2 * SS)))
+    ink = Image.new("RGBA", img.size, INK + (0,))
+    ink.putalpha(grown)
+    img = Image.alpha_composite(img, ink)
+    img = Image.alpha_composite(img, sym)
+    return down(img, (w, h))
+
+
+def resource_oil():
+    """Oil (fuel): a derrick, as in the original icon, drawn bold for the painted map."""
+    steel, steel_hi, dark = (92, 98, 110), (150, 158, 172), (40, 42, 48)
+
+    def draw(d):
+        # tower legs and cross braces
+        d.polygon(P((9, 26), (13.2, 5), (16.8, 5), (21, 26), (18.6, 26), (15.6, 8), (14.4, 8), (11.4, 26)), fill=steel)
+        for y0, y1 in ((9, 14), (14, 19.5), (19.5, 25)):
+            l0 = 13.2 - (y0 - 5) * 0.2
+            r0 = 16.8 + (y0 - 5) * 0.2
+            l1 = 13.2 - (y1 - 5) * 0.2
+            r1 = 16.8 + (y1 - 5) * 0.2
+            d.line(P((l0 + 0.8, y0), (r1 - 0.8, y1)), fill=steel_hi, width=int(1.0 * SS))
+            d.line(P((r0 - 0.8, y0), (l1 + 0.8, y1)), fill=steel_hi, width=int(1.0 * SS))
+        d.rectangle(P((12.4, 3.4), (17.6, 5.4)), fill=steel_hi)
+        # base slab
+        d.rounded_rectangle(P((6.5, 25.5), (23.5, 28)), radius=0.8 * SS, fill=dark)
+        # an oil drop at the foot
+        d.ellipse(P((20.8, 17.6), (26.4, 23.2)), fill=(22, 22, 26))
+        d.polygon(P((21.1, 19.4), (23.6, 13.6), (26.1, 19.4)), fill=(22, 22, 26))
+        d.ellipse(P((22.0, 18.6), (23.4, 20.2)), fill=(170, 180, 200))
+    return _outlined(draw, 30, 30)
+
+
+def resource_gold():
+    """Minerals: a mine cart heaped with gold, as in the original icon, drawn bold."""
+    cart, cart_hi, gold, gold_hi = (120, 84, 54), (168, 122, 80), (240, 190, 40), (255, 238, 140)
+
+    def draw(d):
+        # gold heap above the cart
+        d.ellipse(P((5.5, 8.5), (24.5, 19)), fill=gold)
+        for cx, cy, r in ((10, 12, 2.3), (15, 10.2, 2.6), (20, 12.4, 2.2), (13, 14.5, 1.8), (18, 15, 1.8)):
+            d.ellipse(P((cx - r, cy - r), (cx + r, cy + r)), fill=gold_hi if cy < 12 else gold)
+        # cart body
+        d.polygon(P((4.5, 14.5), (25.5, 14.5), (23, 23.5), (7, 23.5)), fill=cart)
+        d.rectangle(P((4.5, 14.5), (25.5, 16.6)), fill=cart_hi)
+        d.line(P((11, 16.6), (11.6, 23.4)), fill=cart_hi, width=int(0.9 * SS))
+        d.line(P((19, 16.6), (18.4, 23.4)), fill=cart_hi, width=int(0.9 * SS))
+        # wheels and rail
+        d.rectangle(P((3, 26.6), (27, 27.6)), fill=(70, 72, 80))
+        for cx in (10, 20):
+            d.ellipse(P((cx - 2.6, 22.3), (cx + 2.6, 27.5)), fill=(58, 60, 68))
+            d.ellipse(P((cx - 1.0, 23.9), (cx + 1.0, 25.9)), fill=(150, 156, 168))
+        # sparkles
+        for cx, cy in ((8, 6), (23, 5.5)):
+            d.polygon(P((cx, cy - 2.2), (cx + 0.6, cy - 0.6), (cx + 2.2, cy), (cx + 0.6, cy + 0.6),
+                        (cx, cy + 2.2), (cx - 0.6, cy + 0.6), (cx - 2.2, cy), (cx - 0.6, cy - 0.6)), fill=gold_hi)
+    return _outlined(draw, 30, 30)
+
+
+def fx_burst():
+    """White hit burst (tinted by the game): a soft glow with a spiky star on top."""
+    img, d = _canvas(64, 64)
+    glow = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    ImageDraw.Draw(glow).ellipse(P((10, 10), (54, 54)), fill=(255, 255, 255, 150))
+    glow = glow.filter(ImageFilter.GaussianBlur(5 * SS))
+    img = Image.alpha_composite(img, glow)
+    d = ImageDraw.Draw(img)
+    pts = []
+    rng = random.Random(7)
+    for i in range(24):
+        a = math.radians(i * 15)
+        r = (27 if i % 2 == 0 else 11) * (0.85 + 0.25 * rng.random() if i % 2 == 0 else 1)
+        pts.append((32 + r * math.cos(a), 32 + r * math.sin(a)))
+    d.polygon(P(*pts), fill=(255, 255, 255, 235))
+    d.ellipse(P((22, 22), (42, 42)), fill=(255, 255, 255, 255))
+    return down(img, (64, 64))
 
 
 # ----------------------------------------------------------------------------- build
@@ -722,6 +945,7 @@ def build(style, units=None):
         for unit, (kind, tr, dc) in UNIT_KINDS.items():
             out[f"{fac}-{unit}-48x48"] = unit_token(kind, col, units, tr, dc)
         out[f"{fac}-plane-black-30px"] = plane_sprite(col)
+        out[f"{fac}-dug-in-infantry-48x48"] = unit_token("infantry", col, units, dug_in=True)
     for direction in TAB_DIRECTIONS:
         out[f"{direction}-tab-white"] = down(tab(direction, (236, 236, 236)), (72, 72))
         out[f"{direction}-tab-capital"] = down(tab(direction, (150, 36, 36)), (72, 72))
@@ -730,7 +954,15 @@ def build(style, units=None):
     out["YellowHexagonOutline_72x72"] = down(outline((255, 244, 120), 2.6), (72, 72))
     out["grey-infantry-48x48"] = unit_token("infantry", GREY, units)
     out["grey-transport-infantry-48x48"] = unit_token("infantry", GREY, units, transport=True)
+    out["grey-dug-in-infantry-48x48"] = unit_token("infantry", GREY, units, dug_in=True)
     out["health-ring-sheet"] = health_ring_sheet()
+    for name, (symbol, col) in TREATY_BADGES.items():
+        out[name] = treaty_badge(symbol, col)
+    out["plane-grounded"] = plane_grounded_badge()
+    out["oil"] = resource_oil()
+    out["gold-mining-cart"] = resource_gold()
+    out["fx-burst"] = fx_burst()
+    out["hex-outline-white"] = down(outline((255, 255, 255), 2.6), (72, 72))
     return out
 
 

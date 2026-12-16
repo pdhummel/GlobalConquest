@@ -187,16 +187,28 @@ public class FactionsPanelView
         else if (BURB_CAPITAL.Equals(gameState.GameSettings.ScoringOption))
             score = faction.CapitalScore;
 
+        // Visual only: the name sits in a frame lit in the status colour (pulsing green once the
+        // player has pressed Execute), and the status word below it takes the same colour.
+        Color statusColor = getStatusColor(status, out bool lit, out bool pulse);
         Label playerLabel = new Label();
         playerLabel.Text = playerName;
         playerLabel.TextColor = Theme.Text;
         if (Theme.BodySemi(15) != null) playerLabel.Font = Theme.BodySemi(15);
+        playerLabel.Padding = new Thickness(4, 0, 4, 0);
+        playerLabel.Margin = new Thickness(-5, 1, 0, 0);
+        if (lit)
+        {
+            float glow = pulse ? 0.5f + 0.5f * (float)Math.Sin(DateTime.Now.TimeOfDay.TotalSeconds * 4.0) : 0.6f;
+            playerLabel.Border = new SolidBrush(Color.Lerp(statusColor * 0.55f, statusColor, glow));
+            playerLabel.BorderThickness = new Thickness(1);
+            playerLabel.Background = new SolidBrush(statusColor * (0.16f + 0.16f * glow));
+        }
         panel.Widgets.Add(playerLabel);
 
         Label statusLabel = new Label();
-        statusLabel.Text = status;
-        statusLabel.TextColor = Theme.Muted;
-        if (Theme.Body(13) != null) statusLabel.Font = Theme.Body(13);
+        statusLabel.Text = status == null ? "" : status.ToUpperInvariant();
+        statusLabel.TextColor = statusColor;
+        if (Theme.BodySemi(12) != null) statusLabel.Font = Theme.BodySemi(12);
         panel.Widgets.Add(statusLabel);
 
         Label scoreLabel = new Label();
@@ -300,6 +312,29 @@ public class FactionsPanelView
         }
     }
 
+    // Visual only: colour per faction status (pending, planning, ready, executing, disconnected).
+    // lit = draw a frame round the name; pulse = the frame breathes (ready).
+    private static Color getStatusColor(string status, out bool lit, out bool pulse)
+    {
+        lit = true;
+        pulse = false;
+        switch (status)
+        {
+            case "ready":
+                pulse = true;
+                return new Color(80, 220, 110);
+            case "executing":
+                return Theme.Accent;
+            case FACTION_STATUS_PLANNING:
+                return new Color(110, 170, 240);
+            case FACTION_STATUS_DISCONNECTED:
+                return new Color(230, 70, 60);
+            default:   // pending, or anything new
+                lit = false;
+                return Theme.Muted;
+        }
+    }
+
     private string getFactionTextureName(string color)
     {
         switch (color)
@@ -387,17 +422,21 @@ public class FactionsPanelView
         Button upArrowButton = new Button()
         {
             Id = "upArrowButton_" + color + "_" + otherColor,
-            Width = 16,
+            Width = 18,
             Height = 28,
-            Background = new SolidBrush(panelColor),
-            Border = new SolidBrush(Color.Black),
+            // Visual only: dark key with the arrow in the team colour (was a bright solid block).
+            Background = new SolidBrush(new Color(38, 45, 57)),
+            OverBackground = new SolidBrush(new Color(58, 67, 82)),
+            PressedBackground = new SolidBrush(panelColor * 0.45f),
+            Border = new SolidBrush(panelColor * 0.6f),
+            Margin = new Thickness(2, 0, 0, 0),
             BorderThickness = new Thickness(1),
             Visible = true,
             Enabled = true,
             Content = new Label
             {
                 Text = "↑",
-                TextColor = Color.Black,
+                TextColor = panelColor,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             }
@@ -438,17 +477,21 @@ public class FactionsPanelView
         Button downArrowButton = new Button()
         {
             Id = "downArrowButton_" + color + "_" + otherColor,
-            Width = 16,
+            Width = 18,
             Height = 28,
-            Background = new SolidBrush(panelColor),
-            Border = new SolidBrush(Color.Black),
+            // Visual only: dark key with the arrow in the team colour (was a bright solid block).
+            Background = new SolidBrush(new Color(38, 45, 57)),
+            OverBackground = new SolidBrush(new Color(58, 67, 82)),
+            PressedBackground = new SolidBrush(panelColor * 0.45f),
+            Border = new SolidBrush(panelColor * 0.6f),
+            Margin = new Thickness(2, 0, 0, 0),
             BorderThickness = new Thickness(1),
             Visible = true,
             Enabled = true,
             Content = new Label
             {
                 Text = "↓",
-                TextColor = Color.Black,
+                TextColor = panelColor,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             }

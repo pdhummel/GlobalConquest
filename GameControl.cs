@@ -132,6 +132,7 @@ public class GameControl
 
         previousMouseState = currentMouseState;
         currentMouseState = Mouse.GetState();
+        gcGame.MapNavigation.Update(previousMouseState, currentMouseState, Keyboard.GetState());   // visual only: easier map navigation
 
         if (currentMouseState.LeftButton == ButtonState.Pressed)
         {

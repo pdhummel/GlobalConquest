@@ -164,7 +164,7 @@ class HexMapEngineAdapter
         //DrawUnits();
     }
 
-    private void drawUnitAtHex(int row, int column, string unitTypeId, Rectangle? sourceRectangle)
+    private void drawUnitAtHex(int row, int column, string unitTypeId, Rectangle? sourceRectangle, Unit? plane = null)
     {
         Vector2 currentPixelPosition = this.getCurrentPixelPosition();
         Vector2 rowColVector = new Vector2(column, row);
@@ -213,9 +213,10 @@ class HexMapEngineAdapter
             pixelVector.Y += 9;
         }
         if (!TAG_MINI_MAP.Equals(Globals.spriteBatch?.Tag) &&
-            (pixelVector.X + Global.ACTUAL_TILE_WIDTH_IN_PIXELS > gcGame.MainGameScreen.MapPanel.Left + gcGame.MainGameScreen.MapPanel.Width ||
-            pixelVector.Y + Global.ACTUAL_TILE_HEIGHT_IN_PIXELS > gcGame.MainGameScreen.MapPanel.Top + gcGame.MainGameScreen.MapPanel.Height) ||
-            pixelVector.Y < Global.Y_VIEW_OFFSET_PIXELS / 2
+            // Visual only: skip only what is wholly outside the panel; the scissor clip trims the rest.
+            (pixelVector.X > gcGame.MainGameScreen.MapPanel.Left + gcGame.MainGameScreen.MapPanel.Width ||
+            pixelVector.Y > gcGame.MainGameScreen.MapPanel.Top + gcGame.MainGameScreen.MapPanel.Height) ||
+            pixelVector.Y < Global.Y_VIEW_OFFSET_PIXELS / 2 - Global.ACTUAL_TILE_HEIGHT_IN_PIXELS   // visual only: partly visible top row too (clipped)
             )
         {
             return;
@@ -223,13 +224,16 @@ class HexMapEngineAdapter
         float layerDepth = LAYER_UNIT;
         if (unitTypeId.Contains(AIRPLANE))
             layerDepth = LAYER_PLANE;
+        // Visual only: a plane that has flown is grounded (TurnsUnavailable > 0); draw it dimmed
+        // with an hourglass badge so used planes stand out. Reads the value; changes nothing.
+        bool planeGrounded = plane != null && plane.TurnsUnavailable > 0;
         if (loadedTextures.units.ContainsKey(unitTypeId))
         {
             coSpriteBatch.Draw(
                                 loadedTextures.units[unitTypeId],
                                 pixelVector,
                                 sourceRectangle,
-                                Color.White,
+                                planeGrounded ? new Color(110, 110, 110) : Color.White,
                                 0.0f,
                                 Vector2.Zero,
                                 new Vector2(1.0f, 1.0f),
@@ -238,6 +242,21 @@ class HexMapEngineAdapter
                                 );
             if (!unitTypeId.Contains(AIRPLANE) && !TAG_MINI_MAP.Equals(Globals.spriteBatch?.Tag))
                 drawHealthRing(row, column, pixelVector);
+            if (planeGrounded && !TAG_MINI_MAP.Equals(Globals.spriteBatch?.Tag) &&
+                loadedTextures.textures.ContainsKey("plane-grounded"))
+            {
+                coSpriteBatch.Draw(
+                                    loadedTextures.textures["plane-grounded"],
+                                    new Vector2(pixelVector.X + 18, pixelVector.Y + 13),
+                                    null,
+                                    Color.White,
+                                    0.0f,
+                                    Vector2.Zero,
+                                    new Vector2(1.0f, 1.0f),
+                                    SpriteEffects.None,
+                                    LAYER_PLANE - 0.01f  // just above the plane
+                                    );
+            }
         }
         if (gcGame.IsShowDestinations)
         {
@@ -281,6 +300,138 @@ class HexMapEngineAdapter
                             SpriteEffects.None,
                             LAYER_UNIT - 0.01f  // just above the token, below planes
                             );
+    }
+
+    // Visual only: draws plane mission flights and their result labels over the map.
+    public void drawPlaneMissionFx(PlaneMissionFx fx, CombatFx? combatFx = null)
+    {
+        if (fx == null || coSpriteBatch == null || coHexTileMap == null)
+            return;
+        Vector2 current = getCurrentPixelPosition();
+        var panel = gcGame.MainGameScreen.MapPanel;
+        Rectangle clip = new Rectangle(panel.Left + 2, panel.Top + 2,
+                                       (int)panel.Width - 4, (int)panel.Height - 4);
+        fx.Draw(coSpriteBatch,
+                (row, column) =>
+                {
+                    Vector2 p = ConvertHexToPixels(new Vector2(column, row));
+                    return new Vector2(p.X + 34 - current.X, p.Y + 33 - current.Y);
+                },
+                clip, loadedTextures.units, loadedTextures.textures);
+        drawMapOverlays(clip);
+        combatFx?.Draw(coSpriteBatch,
+                (row, column) =>
+                {
+                    Vector2 p = ConvertHexToPixels(new Vector2(column, row));
+                    return new Vector2(p.X + 34 - current.X, p.Y + 33 - current.Y);
+                },
+                clip, loadedTextures.textures);
+    }
+
+    // ------------------------------------------------------------------ visual only: overlays
+    // The selected hex gets a pulsing outline in your team colour, the hex under the pointer a
+    // faint one, and a banner announces a new turn or the start of execution.
+    private string? bannerText;
+    private DateTime bannerStart = DateTime.MinValue;
+    private int lastSeenTurn = -1;
+    private string? lastSeenPhase;
+    private Texture2D? overlayPixel;
+    private const double BANNER_SECONDS = 2.2;
+
+    private void drawMapOverlays(Rectangle clip)
+    {
+        if (overlayPixel == null)
+        {
+            overlayPixel = new Texture2D(coSpriteBatch.GraphicsDevice, 1, 1);
+            overlayPixel.SetData(new[] { Color.White });
+        }
+        Vector2 current = getCurrentPixelPosition();
+        Player? me = identifySelf();
+        Color team = teamColor(me?.FactionColor);
+        Map? map = gcGame.Client?.GameState?.Map;
+        if (map != null && loadedTextures.textures.ContainsKey("hex-outline-white"))
+        {
+            Texture2D outlineTexture = loadedTextures.textures["hex-outline-white"];
+            // hover
+            Vector2 hover = gcGame.mouseOverVector;
+            Point mouse = gcGame.GameControl.currentMouseState.Position;
+            if (clip.Contains(mouse) && hover.X >= 0 && hover.Y >= 0 && hover.X < map.X && hover.Y < map.Y)
+            {
+                Vector2 p = ConvertHexToPixels(new Vector2((int)hover.X, (int)hover.Y));
+                Vector2 at = new Vector2(p.X - current.X, p.Y - current.Y);
+                coSpriteBatch.Draw(outlineTexture, at, null, Color.White * 0.32f, 0f, Vector2.Zero, 1f, SpriteEffects.None, 0.545f);
+            }
+            // selection
+            MapHex? selected = gcGame.lastSelectedHex;
+            if (selected != null && selected.X >= 0 && selected.Y >= 0 && selected.X < map.X && selected.Y < map.Y)
+            {
+                float pulse = 0.65f + 0.35f * (float)Math.Sin(DateTime.Now.TimeOfDay.TotalSeconds * 5.0);
+                Vector2 p = ConvertHexToPixels(new Vector2(selected.X, selected.Y));
+                Vector2 at = new Vector2(p.X - current.X, p.Y - current.Y);
+                coSpriteBatch.Draw(outlineTexture, at, null, team * pulse, 0f, Vector2.Zero, 1f, SpriteEffects.None, 0.54f);
+            }
+        }
+        drawTurnBanner(clip);
+    }
+
+    private static Color teamColor(string? color)
+    {
+        switch (color)
+        {
+            case AMBER: return GlobalConquest.UI.Theme.Amber;
+            case OCHER: return GlobalConquest.UI.Theme.Ocher;
+            case MAGENTA: return GlobalConquest.UI.Theme.Magenta;
+            case CYAN: return GlobalConquest.UI.Theme.Cyan;
+            default: return Color.White;
+        }
+    }
+
+    private void drawTurnBanner(Rectangle clip)
+    {
+        GameState? gameState = gcGame.Client?.GameState;
+        if (gameState == null)
+            return;
+        int turn = gameState.CurrentTurn;
+        string phase = gameState.CurrentPhase ?? "";
+        if (phase != FACTION_STATUS_DISCONNECTED && (turn != lastSeenTurn || phase != lastSeenPhase))
+        {
+            bool first = lastSeenPhase == null;
+            lastSeenTurn = turn;
+            lastSeenPhase = phase;
+            if (!first)
+            {
+                if (phase == GAME_PHASE_PLAN)
+                    bannerText = "TURN " + (turn + 1) + "  ·  PLAN YOUR MOVES";
+                else if (phase == "execution")
+                    bannerText = "EXECUTING TURN " + (turn + 1);
+                else
+                    bannerText = null;
+                bannerStart = DateTime.Now;
+            }
+        }
+        if (bannerText == null || overlayPixel == null)
+            return;
+        double t = (DateTime.Now - bannerStart).TotalSeconds;
+        if (t > BANNER_SECONDS)
+        {
+            bannerText = null;
+            return;
+        }
+        var font = GlobalConquest.UI.Theme.Heading(34);
+        if (font == null)
+            return;
+        float alpha = (float)Math.Clamp(Math.Min(t / 0.2, (BANNER_SECONDS - t) / 0.5), 0.0, 1.0);
+        Vector2 size = font.MeasureString(bannerText);
+        int bandHeight = (int)size.Y + 18;
+        int bandTop = clip.Y + 40;
+        Rectangle band = new Rectangle(clip.X, bandTop, clip.Width, bandHeight);
+        bool executing = lastSeenPhase == "execution";
+        Color accent = executing ? new Color(240, 120, 50) : GlobalConquest.UI.Theme.Accent;
+        coSpriteBatch.Draw(overlayPixel, band, null, new Color(12, 14, 19) * (0.78f * alpha), 0f, Vector2.Zero, SpriteEffects.None, 0.031f);
+        coSpriteBatch.Draw(overlayPixel, new Rectangle(band.X, band.Y, band.Width, 2), null, accent * alpha, 0f, Vector2.Zero, SpriteEffects.None, 0.030f);
+        coSpriteBatch.Draw(overlayPixel, new Rectangle(band.X, band.Bottom - 2, band.Width, 2), null, accent * alpha, 0f, Vector2.Zero, SpriteEffects.None, 0.030f);
+        Vector2 textPos = new Vector2(clip.X + (clip.Width - size.X) / 2f, bandTop + 9);
+        font.DrawText(coSpriteBatch, bannerText, textPos, accent * alpha, 0f, Vector2.Zero, null, 0.029f);
     }
 
     private Player identifySelf()
@@ -362,6 +513,40 @@ class HexMapEngineAdapter
     {
         csScrollDirection = "U";
         scrollToPosition(ciRowPosition - 3, ciColumnPosition);
+    }
+
+    // ------------------------------------------------------------------ visual only: navigation
+    // Largest scroll position, the same limits scrollRight() and scrollDown() use.
+    private Vector2 maxScrollPosition()
+    {
+        Rectangle worldBounds = getPixelWorldBounds();
+        int mapPanelWidth = (int)gcGame.MainGameScreen.MapPanel.Width;
+        int mapPanelHeight = (int)gcGame.MainGameScreen.MapPanel.Height;
+        return new Vector2(Math.Max(0, worldBounds.Right - mapPanelWidth + 144),
+                           Math.Max(0, worldBounds.Bottom - mapPanelHeight + 72));
+    }
+
+    /// <summary>Scrolls the view by a number of pixels (mouse drag, wheel), kept inside the map.</summary>
+    public void panBy(int dx, int dy)
+    {
+        if (coHexTileMap == null)
+            return;
+        Vector2 max = maxScrollPosition();
+        int column = (int)MathHelper.Clamp(ciColumnPosition + dx, 0, max.X);
+        int row = (int)MathHelper.Clamp(ciRowPosition + dy, 0, max.Y);
+        if (column != ciColumnPosition || row != ciRowPosition)
+            scrollToPosition(row, column);
+    }
+
+    /// <summary>Scrolls so the given hex sits in the middle of the map panel.</summary>
+    public void centerOnHex(int row, int column)
+    {
+        if (coHexTileMap == null)
+            return;
+        Vector2 p = ConvertHexToPixels(new Vector2(column, row));
+        int targetX = (int)(p.X + 36 - (float)gcGame.MainGameScreen.MapPanel.Width / 2);
+        int targetY = (int)(p.Y + 36 - (float)gcGame.MainGameScreen.MapPanel.Height / 2);
+        panBy(targetX - ciColumnPosition, targetY - ciRowPosition);
     }
 
     public void scrollToPosition(int row, int column)
@@ -555,7 +740,7 @@ class HexMapEngineAdapter
 
                     if ((Global.X_MAX_PIXELS < 0 || tmpCalculatedMapTileX < Global.X_MAX_PIXELS) &&
                         (Global.Y_MAX_PIXELS < 0 || tmpCalculatedMapTileY < Global.Y_MAX_PIXELS) &&
-                         tmpCalculatedMapTileY >= Global.Y_VIEW_OFFSET_PIXELS)
+                         tmpCalculatedMapTileY >= Global.Y_VIEW_OFFSET_PIXELS - HexMapEngine.Structures.Global.ACTUAL_TILE_HEIGHT_IN_PIXELS)   // visual only: partly visible top row too (clipped)
                     {
                         loHexTile.PixelX = liCalculatedMapTileX;
                         loHexTile.PixelY = liCalculatedMapTileY;
@@ -765,9 +950,10 @@ class HexMapEngineAdapter
         pixelVector.Y += 19 - currentPixelPosition.Y;
 
         if (!TAG_MINI_MAP.Equals(Globals.spriteBatch?.Tag) &&
-            (pixelVector.X + Global.ACTUAL_TILE_WIDTH_IN_PIXELS > gcGame.MainGameScreen.MapPanel.Left + gcGame.MainGameScreen.MapPanel.Width ||
-            pixelVector.Y + Global.ACTUAL_TILE_HEIGHT_IN_PIXELS > gcGame.MainGameScreen.MapPanel.Top + gcGame.MainGameScreen.MapPanel.Height) ||
-            pixelVector.Y < Global.Y_VIEW_OFFSET_PIXELS / 2
+            // Visual only: skip only what is wholly outside the panel; the scissor clip trims the rest.
+            (pixelVector.X > gcGame.MainGameScreen.MapPanel.Left + gcGame.MainGameScreen.MapPanel.Width ||
+            pixelVector.Y > gcGame.MainGameScreen.MapPanel.Top + gcGame.MainGameScreen.MapPanel.Height) ||
+            pixelVector.Y < Global.Y_VIEW_OFFSET_PIXELS / 2 - Global.ACTUAL_TILE_HEIGHT_IN_PIXELS   // visual only: partly visible top row too (clipped)
             )
         {
             //Globals.Log("DrawResourceAtMapHex(): return2");
@@ -803,7 +989,10 @@ class HexMapEngineAdapter
         if (unit != null && unit.StrengthPoints > 0)
         {
             string unitTypeId = unit.Color + "-" + unit.UnitType;
-            if (DECOY_COMMAND_CENTER.Equals(unit.UnitType) && player == null && !player.FactionColor.Equals(unit.Color))
+            // Visual only: the decoy's "D" token shows only to the faction that built it (and observers);
+            // everyone else sees an ordinary command center. (The old test, player == null && ...,
+            // could never be true, so opponents saw the decoy.)
+            if (DECOY_COMMAND_CENTER.Equals(unit.UnitType) && !isObserver && (player == null || !unit.Color.Equals(player.FactionColor)))
             {
                 unitTypeId = unit.Color + "-" + COMMAND_CENTER;
             }
@@ -834,7 +1023,7 @@ class HexMapEngineAdapter
                 if (unit.Airplane != null && gcGame.IsShowAirplanes)
                 {
                     //Globals.Log("DrawUnits(): plane found on unit");
-                    drawUnitAtHex(liY, liX, unit.Color + "-plane", planeRectangle);
+                    drawUnitAtHex(liY, liX, unit.Color + "-plane", planeRectangle, unit.Airplane);
                 }
             }
             //if (unit.IsAttacked)
@@ -851,7 +1040,7 @@ class HexMapEngineAdapter
                 if (plane != null && gcGame.IsShowAirplanes)
                 {
                     //Globals.Log("DrawUnits(): plane found on hex");
-                    drawUnitAtHex(liY, liX, unitTypeId, planeRectangle);
+                    drawUnitAtHex(liY, liX, unitTypeId, planeRectangle, plane);
                 }
             }
         }        
@@ -967,9 +1156,10 @@ class HexMapEngineAdapter
             pixelVector.Y += 0;
         }
         if (!TAG_MINI_MAP.Equals(Globals.spriteBatch?.Tag) &&
-            (pixelVector.X + Global.ACTUAL_TILE_WIDTH_IN_PIXELS > gcGame.MainGameScreen.MapPanel.Left + gcGame.MainGameScreen.MapPanel.Width ||
-            pixelVector.Y + Global.ACTUAL_TILE_HEIGHT_IN_PIXELS > gcGame.MainGameScreen.MapPanel.Top + gcGame.MainGameScreen.MapPanel.Height) ||
-            pixelVector.Y < Global.Y_VIEW_OFFSET_PIXELS / 2
+            // Visual only: skip only what is wholly outside the panel; the scissor clip trims the rest.
+            (pixelVector.X > gcGame.MainGameScreen.MapPanel.Left + gcGame.MainGameScreen.MapPanel.Width ||
+            pixelVector.Y > gcGame.MainGameScreen.MapPanel.Top + gcGame.MainGameScreen.MapPanel.Height) ||
+            pixelVector.Y < Global.Y_VIEW_OFFSET_PIXELS / 2 - Global.ACTUAL_TILE_HEIGHT_IN_PIXELS   // visual only: partly visible top row too (clipped)
             )
         {
             return;

@@ -36,6 +36,13 @@ public class GlobalConquestGame : Game
     public Desktop Desktop { get; set; }
     Rectangle miniMapRectangle;
     HexMapEngineAdapter hexMapEngineAdapter;
+    // Visual only: plane mission flight, warnings and result labels (see PlaneMissionFx.cs).
+    public PlaneMissionFx PlaneMissionFx { get; } = new PlaneMissionFx();
+    // Visual only: hit bursts and floating strength numbers (see CombatFx.cs).
+    public CombatFx CombatFx { get; } = new CombatFx();
+    // Visual only: middle-drag, wheel, Shift+arrows and Home to move around the map (see MapNavigation.cs).
+    private MapNavigation? mapNavigation;
+    public MapNavigation MapNavigation => mapNavigation ??= new MapNavigation(this);
     HexMapEngineAdapter miniMapHexMapEngineAdapter;
     Texture2D viewPortBox;
     Texture2D drawPixel;
@@ -154,6 +161,8 @@ public class GlobalConquestGame : Game
         gameEvent.Ticks = DateTime.Now.Ticks;
         gameEvent.Turn = Client.GameState.CurrentTurn;
         gameEvent.Round = Client.GameState.CurrentRound;
+        PlaneMissionFx.OnGameEvent(gameEvent, identifySelf()?.FactionColor);   // visual only
+        CombatFx.OnGameEvent(gameEvent, Client.GameState);                       // visual only
         gameEvent.handleGamePlayEvent(this);
     }
 
@@ -481,6 +490,16 @@ public class GlobalConquestGame : Game
                 {
                     miniMapRectangle = new Rectangle(MainGameScreen.MiniMapPanel.Left, MainGameScreen.MiniMapPanel.Top,
                         (int)MainGameScreen.MiniMapPanel.Width, (int)MainGameScreen.MiniMapPanel.Height);
+                    // Visual only: after a window resize, give the mini-map a drawing surface of its new size.
+                    if (miniMapRenderTarget2D != null &&
+                        (miniMapRenderTarget2D.Width != miniMapRectangle.Width || miniMapRenderTarget2D.Height != miniMapRectangle.Height) &&
+                        miniMapRectangle.Width > 0 && miniMapRectangle.Height > 0)
+                    {
+                        miniMapRenderTarget2D.Dispose();
+                        miniMapRenderTarget2D = new RenderTarget2D(GraphicsDevice, miniMapRectangle.Width, miniMapRectangle.Height,
+                                                                   false, SurfaceFormat.Color, DepthFormat.None);
+                        this.shouldDrawMiniMap = true;
+                    }
                     // Create the minimap on the render target
                     GraphicsDevice.SetRenderTarget(miniMapRenderTarget2D);
                 }
@@ -497,10 +516,9 @@ public class GlobalConquestGame : Game
                     float xZoom = (float)MainGameScreen.MiniMapPanel.Width / xPixels;
                     float yZoom = (float)MainGameScreen.MiniMapPanel.Height / yPixels;
 
-                    if (yPixels > xPixels)
-                        miniMapCamera.Zoom = yZoom;
-                    else
-                        miniMapCamera.Zoom = xZoom;
+                    // Visual only: fit the whole world in the panel both ways (the zoom used to follow
+                    // the world's longer side, which cut the map off in some panel shapes).
+                    miniMapCamera.Zoom = Math.Min(xZoom, yZoom);
                     //Globals.Log("zoom=" + miniMapCamera.Zoom + ", miniMap width=" + MainGameScreen.miniMapPanel.Width + ", width=" + Globals.WIDTH);
                     miniMapCamera.Position = v2;
                     this.shouldDrawMiniMap = true;
@@ -513,10 +531,16 @@ public class GlobalConquestGame : Game
 
             // Create the map on the mapPanel and place the minimap on the miniMapPanel
             GraphicsDevice.Clear(Color.Black);
-            Globals.spriteBatch?.Begin(SpriteSortMode.BackToFront, null, null, null, null, null, transformMatrix: camera.GetViewMatrix());
-            int maxPixelsX = (int)this.MainGameScreen.MapPanel.Width - 72;
-            int maxPixelsY = (int)this.MainGameScreen.MapPanel.Height - 72;
+            // Visual only: clip map drawing to the map panel, so nothing spills past its edges.
+            GraphicsDevice.ScissorRectangle = new Rectangle(MainGameScreen.MapPanel.Left + 2, MainGameScreen.MapPanel.Top + 2,
+                (int)MainGameScreen.MapPanel.Width - 4, (int)MainGameScreen.MapPanel.Height - 4);
+            Globals.spriteBatch?.Begin(SpriteSortMode.BackToFront, null, null, null, mapScissor, null, transformMatrix: camera.GetViewMatrix());
+            // Visual only: draw tiles that are partly inside the map panel too (the scissor clip
+            // trims them); only whole tiles were drawn before, leaving black strips at the edges.
+            int maxPixelsX = this.MainGameScreen.MapPanel.Left + (int)this.MainGameScreen.MapPanel.Width;
+            int maxPixelsY = this.MainGameScreen.MapPanel.Top + (int)this.MainGameScreen.MapPanel.Height;
             hexMapEngineAdapter?.Process_DrawEvent(gameTime, maxPixelsX, maxPixelsY);
+            hexMapEngineAdapter?.drawPlaneMissionFx(PlaneMissionFx, CombatFx);   // visual only
             drawForContextMenuModes();
             if (lastSelectedUnit != null)
             {
@@ -535,6 +559,7 @@ public class GlobalConquestGame : Game
             GraphicsDevice.SetRenderTarget(null);
 
             drawMiniMap2();
+            drawMiniMapViewFrame();   // visual only
         }
 
         // Draw menus and screens.
@@ -687,16 +712,10 @@ public class GlobalConquestGame : Game
             {
                 scaleFactor = xScaleFactor;
             }
-            if (yPixels >= xPixels)
-            {
-                scaleFactor = yScaleFactor;
-                xOrigin = ((int)MainGameScreen.MiniMapPanel.Width - (int)(xPixels / scaleFactor)) / 2;
-            }
-            else
-            {
-                scaleFactor = xScaleFactor;
-                yOrigin = ((int)MainGameScreen.MiniMapPanel.Height - (int)(yPixels / scaleFactor)) / 2;
-            }
+            // Visual only: same fit-both-ways scale as the mini-map camera, centred both ways.
+            scaleFactor = Math.Max(xScaleFactor, yScaleFactor);
+            xOrigin = ((int)MainGameScreen.MiniMapPanel.Width - (int)(xPixels / scaleFactor)) / 2;
+            yOrigin = ((int)MainGameScreen.MiniMapPanel.Height - (int)(yPixels / scaleFactor)) / 2;
             //Globals.Log("drawMiniMap(): xOrigin=" + xOrigin +
             //    ", yOrigin=" + yOrigin +
             //    ", scaleFactor=" + scaleFactor +
@@ -759,6 +778,57 @@ public class GlobalConquestGame : Game
         }
         miniMapSpriteBatch.End();
         GraphicsDevice.SetRenderTarget(null);
+    }
+
+    // Visual only: scissor state used to clip the main map to its panel.
+    private static readonly RasterizerState mapScissor = new RasterizerState { ScissorTestEnable = true, CullMode = CullMode.None };
+
+    // Visual only: a frame on the mini-map showing the part of the world the map panel shows.
+    // Uses the mini-map camera's own transform, so it matches what the mini-map draws.
+    private void drawMiniMapViewFrame()
+    {
+        if (turnOffMiniMapPanel || hexMapEngineAdapter == null || miniMapCamera == null || miniMapRectangle.Width <= 0)
+            return;
+        Vector2 current = hexMapEngineAdapter.getCurrentPixelPosition();
+        float zoom = miniMapCamera.Zoom;
+        Vector2 center = miniMapCamera.Position;
+        float x0 = (current.X - center.X) * zoom + miniMapRectangle.Width / 2f + miniMapRectangle.X;
+        float y0 = (current.Y - center.Y) * zoom + miniMapRectangle.Height / 2f + miniMapRectangle.Y;
+        float w = (float)MainGameScreen.MapPanel.Width * zoom;
+        float h = (float)MainGameScreen.MapPanel.Height * zoom;
+        Rectangle frame = new Rectangle((int)x0, (int)y0, (int)w, (int)h);
+        frame = Rectangle.Intersect(frame, miniMapRectangle);
+        if (frame.Width <= 2 || frame.Height <= 2)
+            return;
+        Player me = identifySelf();
+        Color color = pathColorFor(me?.FactionColor ?? "");
+        SpriteBatch batch = new SpriteBatch(GraphicsDevice);
+        batch.Begin();
+        Color shade = new Color(0, 0, 0) * 0.6f;
+        // dark edge outside, colour inside
+        drawFrame(batch, new Rectangle(frame.X - 1, frame.Y - 1, frame.Width + 2, frame.Height + 2), shade, 1);
+        drawFrame(batch, frame, color, 2);
+        batch.End();
+        batch.Dispose();
+    }
+
+    private void drawFrame(SpriteBatch batch, Rectangle r, Color color, int t)
+    {
+        batch.Draw(drawPixel, new Rectangle(r.X, r.Y, r.Width, t), color);
+        batch.Draw(drawPixel, new Rectangle(r.X, r.Bottom - t, r.Width, t), color);
+        batch.Draw(drawPixel, new Rectangle(r.X, r.Y, t, r.Height), color);
+        batch.Draw(drawPixel, new Rectangle(r.Right - t, r.Y, t, r.Height), color);
+    }
+
+    // Visual only: navigation helpers for MapNavigation and the event notices.
+    internal void panMapBy(int dx, int dy)
+    {
+        hexMapEngineAdapter?.panBy(dx, dy);
+    }
+
+    internal void centerMapOnHex(int row, int column)
+    {
+        hexMapEngineAdapter?.centerOnHex(row, column);
     }
 
     private void drawForContextMenuModes()
@@ -918,14 +988,81 @@ public class GlobalConquestGame : Game
         //Globals.Log("DrawPathForUnit(): unit " + unit.UnitType + " at " + unit.X + "," + unit.Y);
         if (unit != null)
         {
+            // Visual only: the path is dotted in the unit's team colour, with an arrowhead and a
+            // ring on the last hex. The selected unit's path is full strength, others fainter.
+            Color pathColor = pathColorFor(unit.Color);
+            if (lastSelectedUnit == null || lastSelectedUnit.Id == null || !lastSelectedUnit.Id.Equals(unit.Id))
+                pathColor *= 0.6f;
             Vector2 startHex = new Vector2(unit.X, unit.Y);
             for (int i = 0; i < unit.ActionQueue.Count; i++)
             {
                 Vector2 endHex = new Vector2(unit.ActionQueue[i].TargetX, unit.ActionQueue[i].TargetY);
-                DrawLine(startHex, endHex, color);
+                DrawLine(startHex, endHex, pathColor);
                 startHex = endHex;
             }
+            if (unit.ActionQueue.Count > 0)
+                drawPathEnd(startHex, pathColor);
         }
+    }
+
+    // ------------------------------------------------------------------ visual only: path drawing
+    private static Color pathColorFor(string color)
+    {
+        switch (color)
+        {
+            case AMBER: return Theme.Amber;
+            case OCHER: return Theme.Ocher;
+            case MAGENTA: return Theme.Magenta;
+            case CYAN: return Theme.Cyan;
+            default: return Color.White;
+        }
+    }
+
+    private const float PATH_LAYER = 0.3f;   // above units and planes, below the effects
+
+    // Round-ish dots with a dark edge, so the line reads on any terrain.
+    private void drawDottedLine(Vector2 from, Vector2 to, Color color, float spacing = 9f)
+    {
+        Vector2 d = to - from;
+        float length = d.Length();
+        if (length < 1f)
+            return;
+        Vector2 step = d / length;
+        bool darkColor = color.R + color.G + color.B < 200;
+        Color edge = darkColor ? new Color(220, 224, 230) * 0.7f : new Color(12, 14, 18) * 0.85f;
+        float offset = (float)((DateTime.Now.TimeOfDay.TotalSeconds * 14.0) % spacing);   // a gentle crawl toward the end
+        for (float s = offset; s < length; s += spacing)
+        {
+            Vector2 p = from + step * s;
+            Globals.spriteBatch.Draw(drawPixel, new Rectangle((int)p.X - 3, (int)p.Y - 2, 6, 4), null, edge, 0f, Vector2.Zero, SpriteEffects.None, PATH_LAYER + 0.001f);
+            Globals.spriteBatch.Draw(drawPixel, new Rectangle((int)p.X - 2, (int)p.Y - 3, 4, 6), null, edge, 0f, Vector2.Zero, SpriteEffects.None, PATH_LAYER + 0.001f);
+            Globals.spriteBatch.Draw(drawPixel, new Rectangle((int)p.X - 2, (int)p.Y - 1, 4, 2), null, color, 0f, Vector2.Zero, SpriteEffects.None, PATH_LAYER);
+            Globals.spriteBatch.Draw(drawPixel, new Rectangle((int)p.X - 1, (int)p.Y - 2, 2, 4), null, color, 0f, Vector2.Zero, SpriteEffects.None, PATH_LAYER);
+        }
+    }
+
+    private void drawArrowHead(Vector2 tip, Vector2 direction, Color color)
+    {
+        if (direction.LengthSquared() < 0.01f)
+            return;
+        direction.Normalize();
+        float angle = (float)Math.Atan2(direction.Y, direction.X);
+        foreach (float side in new[] { 2.5f, -2.5f })
+        {
+            float a = angle + side;
+            Globals.spriteBatch.Draw(drawPixel, tip, null, new Color(12, 14, 18) * 0.85f, a, new Vector2(0, 0.5f), new Vector2(12, 5), SpriteEffects.None, PATH_LAYER + 0.001f);
+            Globals.spriteBatch.Draw(drawPixel, tip, null, color, a, new Vector2(0, 0.5f), new Vector2(11, 3), SpriteEffects.None, PATH_LAYER);
+        }
+    }
+
+    private void drawPathEnd(Vector2 hex, Color color)
+    {
+        Vector2 center = hexMapEngineAdapter.ConvertHexCenterToVisiblePixel(new Vector2(hex.X, hex.Y));
+        if (center.X < 0 || center.Y < 0)
+            return;
+        var textures = GetTextures();
+        if (textures.ContainsKey("hex-outline-white"))
+            Globals.spriteBatch.Draw(textures["hex-outline-white"], new Vector2(center.X - 36, center.Y - 36), null, color * 0.9f, 0f, Vector2.Zero, 1f, SpriteEffects.None, PATH_LAYER + 0.002f);
     }
 
     private void DrawLine(Vector2 hexPixelOrigin)
@@ -934,22 +1071,16 @@ public class GlobalConquestGame : Game
     }
     private void DrawLine(Vector2 hexPixelOrigin, Color color)
     {
-        Point startPoint = new Point((int)hexPixelOrigin.X, (int)hexPixelOrigin.Y);
-        Point resultingPoint = GameControl.currentMouseState.Position - startPoint;
-        Vector2 direction = new Vector2(resultingPoint.X, resultingPoint.Y);
-        float distance = direction.Length();
-        float angle = (float)Math.Atan2(direction.Y, direction.X);
-        Globals.spriteBatch.Draw(
-            drawPixel,
-            new Vector2(startPoint.X, startPoint.Y),
-            null,
-            color, // Color of the line
-            angle,
-            Vector2.Zero, // Origin for rotation (top-left of the 1x1 pixel)
-            new Vector2(distance, 1), // Scale: x-axis for length, y-axis for thickness
-            SpriteEffects.None,
-            0f
-        );
+        // Visual only: the line from a unit to the pointer (move, pursue, target modes) is dotted
+        // with an arrowhead; its colour still carries the same meaning as before.
+        if (color == Color.Red)
+            color = Theme.Accent;
+        Vector2 start = new Vector2((int)hexPixelOrigin.X, (int)hexPixelOrigin.Y);
+        Vector2 mouse = new Vector2(GameControl.currentMouseState.Position.X, GameControl.currentMouseState.Position.Y);
+        Vector2 toMouse = mouse - start;
+        if (toMouse.Length() > 12f)
+            drawDottedLine(start, mouse - toMouse / toMouse.Length() * 5f, color);
+        drawArrowHead(mouse, toMouse, color);
     }
 
 
@@ -965,28 +1096,20 @@ public class GlobalConquestGame : Game
         if (startPixelVector.X < 0 || startPixelVector.Y < 0)
             return;
         Vector2 endPixelVector = hexMapEngineAdapter.ConvertHexCenterToVisiblePixel(new Vector2(hexEnd.X, hexEnd.Y));
-        Point startPoint = new Point((int)startPixelVector.X, (int)startPixelVector.Y);
-        Point endPoint = new Point((int)endPixelVector.X, (int)endPixelVector.Y);
-        float distance = (float)Math.Sqrt(Math.Pow(startPoint.X - endPoint.X, 2) + Math.Pow(startPoint.Y - endPoint.Y, 2));
-        double angleInRadians = Math.Atan2(endPoint.Y - startPoint.Y, endPoint.X - startPoint.X);
-        double angleInDegrees = angleInRadians * (180 / Math.PI);
-        // Normalize angle to be within 0-360 degrees
-        if (angleInDegrees < 0)
+        // Visual only: dotted segment with an arrowhead just short of the next hex centre; the
+        // dots stop behind the arrowhead's tip so none show past it.
+        Vector2 dir = endPixelVector - startPixelVector;
+        if (dir.Length() > 20f)
         {
-            angleInDegrees += 360;
+            Vector2 unitDir = dir / dir.Length();
+            Vector2 tip = endPixelVector - unitDir * 8f;
+            drawDottedLine(startPixelVector, tip - unitDir * 5f, color);
+            drawArrowHead(tip, dir, color);
         }
-        float angle = (float)angleInRadians;
-        Globals.spriteBatch.Draw(
-            drawPixel,
-            new Vector2(startPoint.X, startPoint.Y),
-            null,
-            color, // Color of the line
-            angle,
-            Vector2.Zero, // Origin for rotation (top-left of the 1x1 pixel)
-            new Vector2(distance, 1), // Scale: x-axis for length, y-axis for thickness
-            SpriteEffects.None,
-            0f
-        );
+        else
+        {
+            drawDottedLine(startPixelVector, endPixelVector, color);
+        }
     }
 
     public void SendActionToServer(PlayerAction action)
@@ -1007,22 +1130,19 @@ public class GlobalConquestGame : Game
 
     private Vector2 ConvertMiniMapToWorld(Vector2 miniMapPosition)
     {
+        // Navigation fix: invert the mini-map camera (centre + zoom), so a click lands where it
+        // points even when the world doesn't fill the whole mini-map (it used to assume it did).
+        if (miniMapCamera != null && miniMapCamera.Zoom > 0)
+        {
+            Vector2 fromCentre = miniMapPosition - new Vector2(miniMapRectangle.Width / 2f, miniMapRectangle.Height / 2f);
+            return fromCentre / miniMapCamera.Zoom + miniMapCamera.Position;
+        }
         Vector2 centerVector = hexMapEngineAdapter.getPixelCenter();
-        // Assuming a world size of 4000x4000 units and a minimap of 200x200 pixels
         int worldWidth = (int)centerVector.X * 2;
         int worldHeight = (int)centerVector.Y * 2;
-
-        // Calculate the scale factor
         float scaleX = (float)worldWidth / miniMapRectangle.Width;
         float scaleY = (float)worldHeight / miniMapRectangle.Height;
-
-        //Globals.Log("worldHeight=" + worldHeight + ", worldWidth=" + worldWidth + ", scaleX=" + scaleX + ", scaleY=" + scaleY);
-
-        // Convert minimap pixel coordinates to world units
-        float worldX = miniMapPosition.X * scaleX;
-        float worldY = miniMapPosition.Y * scaleY;
-
-        return new Vector2(worldX, worldY);
+        return new Vector2(miniMapPosition.X * scaleX, miniMapPosition.Y * scaleY);
     }
 
     private Vector2 ConvertWorldToMinimap(Vector2 worldPosition, Rectangle miniMapRect, Rectangle worldRect)
@@ -1246,6 +1366,7 @@ public class GlobalConquestGame : Game
                 action.Plane = previousSelectedPlane;
                 action.ReconX = lastSelectedHex.X;
                 action.ReconY = lastSelectedHex.Y;
+                PlaneMissionFx.Launch(this, action.Plane, action.ReconX, action.ReconY, false);   // visual only (checked before sending, so the server's reply can't race it)
                 Client.SendAction(Client.ClientIdentifier, action);
                 Globals.Log("handleLeftClick(): recon at " + action.ReconX + "," + action.ReconY);
                 ReconMode = false;
@@ -1264,6 +1385,7 @@ public class GlobalConquestGame : Game
                 action.Plane = previousSelectedPlane;
                 action.StrikeX = lastSelectedHex.X;
                 action.StrikeY = lastSelectedHex.Y;
+                PlaneMissionFx.Launch(this, action.Plane, action.StrikeX, action.StrikeY, false);   // visual only (checked before sending, so the server's reply can't race it)
                 Client.SendAction(Client.ClientIdentifier, action);
                 Globals.Log("handleLeftClick(): airstrike at " + action.StrikeX + "," + action.StrikeY);
                 AirstrikeMode = false;
@@ -1317,6 +1439,7 @@ public class GlobalConquestGame : Game
                 action.ParaTrooper = ParaTrooper;
                 action.DestinationX = lastSelectedHex.X;
                 action.DestinationY = lastSelectedHex.Y;
+                PlaneMissionFx.Launch(this, action.Plane, action.DestinationX, action.DestinationY, false);   // visual only (checked before sending, so the server's reply can't race it)
                 Client.SendAction(Client.ClientIdentifier, action);
                 Globals.Log("handleLeftClick(): paradrop at " + action.DestinationX + "," + action.DestinationY);
                 ParaDropMode = false;
@@ -1336,6 +1459,7 @@ public class GlobalConquestGame : Game
                 action.Plane = previousSelectedPlane;
                 action.StrikeX = lastSelectedHex.X;
                 action.StrikeY = lastSelectedHex.Y;
+                PlaneMissionFx.Launch(this, action.Plane, action.StrikeX, action.StrikeY, false);   // visual only (checked before sending, so the server's reply can't race it)
                 Client.SendAction(Client.ClientIdentifier, action);
                 Globals.Log("handleLeftClick(): kamikaze strike at " + action.StrikeX + "," + action.StrikeY);
                 KamikazeMode = false;
@@ -1354,6 +1478,7 @@ public class GlobalConquestGame : Game
                 action.Plane = previousSelectedPlane;
                 action.StrikeX = lastSelectedHex.X;
                 action.StrikeY = lastSelectedHex.Y;
+                PlaneMissionFx.Launch(this, action.Plane, action.StrikeX, action.StrikeY, false);   // visual only (checked before sending, so the server's reply can't race it)
                 Client.SendAction(Client.ClientIdentifier, action);
                 Globals.Log("handleLeftClick(): dogfight near " + action.StrikeX + "," + action.StrikeY);
                 DogfightMode = false;
@@ -1373,6 +1498,7 @@ public class GlobalConquestGame : Game
                 action.Plane = previousSelectedPlane;
                 action.DestinationX = lastSelectedHex.X;
                 action.DestinationY = lastSelectedHex.Y;
+                PlaneMissionFx.Launch(this, action.Plane, action.DestinationX, action.DestinationY, true);   // visual only (checked before sending, so the server's reply can't race it)
                 Client.SendAction(Client.ClientIdentifier, action);
                 Globals.Log("handleLeftClick(): transfer at " + action.DestinationX + "," + action.DestinationY);
                 TransferMode = false;
@@ -1392,6 +1518,7 @@ public class GlobalConquestGame : Game
                 action.Plane = previousSelectedPlane;
                 action.BombX = lastSelectedHex.X;
                 action.BombY = lastSelectedHex.Y;
+                PlaneMissionFx.Launch(this, action.Plane, action.BombX, action.BombY, false);   // visual only (checked before sending, so the server's reply can't race it)
                 Client.SendAction(Client.ClientIdentifier, action);
                 Globals.Log("haendleLeftClick(): bombing at " + action.BombX + "," + action.BombY);
                 BombMode = false;
