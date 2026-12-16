@@ -49,6 +49,8 @@ public class Map
     public Burbs Burbs {get;set;} = new Burbs();
 
     Random random = new Random();
+    // Map styles: a seed for the noise (0 = none, use the clock as before).
+    long noiseSeed = 0;
 
     public Map()
     {
@@ -59,9 +61,28 @@ public class Map
     {
         setupMapForConstructor(gameSettings.Height, gameSettings.Width, gameSettings.Visibility, 
             gameSettings.NumberOfIslands,
-            gameSettings.NumberOfBurbs, gameSettings.ResourceMode);
+            gameSettings.NumberOfBurbs, gameSettings.ResourceMode,
+            gameSettings.MapStyle, gameSettings.MapSeed);
     }
 
+
+    /// <summary>
+    /// Map styles: the map these settings will produce (same seed, same terrain and towns),
+    /// for the host screen's preview. Skips the path-finding setup and resources (resources come
+    /// after terrain and towns, and measure distance along paths, so terrain and towns still match).
+    /// </summary>
+    public static Map CreatePreview(GameSettings gameSettings)
+    {
+        Map map = new Map(true);
+        map.setupMapForConstructor(gameSettings.Height, gameSettings.Width, gameSettings.Visibility,
+            gameSettings.NumberOfIslands, gameSettings.NumberOfBurbs, RESOURCE_MODE_NONE,
+            gameSettings.MapStyle, gameSettings.MapSeed, buildPaths: false);
+        return map;
+    }
+
+    private Map(bool forPreview)
+    {
+    }
 
     public Map(int height, int width, 
         string visibilityMode=VISIBILITY_FOG, int numberOfIslands=1, int numberOfBurbs=0, string resourceMode="")
@@ -70,14 +91,26 @@ public class Map
     }
 
     private void setupMapForConstructor(int height, int width, 
-        string visibilityMode=VISIBILITY_FOG, int numberOfIslands=1, int numberOfBurbs=0, string resourceMode="")
+        string visibilityMode=VISIBILITY_FOG, int numberOfIslands=1, int numberOfBurbs=0, string resourceMode="",
+        string mapStyle=MapStyles.CLASSIC, long mapSeed=0, bool buildPaths=true)
     {
         Y = height;
         X = width;
         VisibilityMode = visibilityMode;
+        // Map styles: with a seed, the same settings always give the same map (noise and every
+        // random choice: terrain, towns, resources). Without one (0), it behaves exactly as before.
+        if (mapSeed != 0)
+        {
+            noiseSeed = mapSeed;
+            random = new Random(unchecked((int)(mapSeed ^ (mapSeed >> 32))));
+        }
         positionMetros();
-        Hexes = generateMap(Y, X, numberOfIslands);
-        buildNodesForShortestPath();
+        if (MapStyles.IsClassic(mapStyle))
+            Hexes = generateMap(Y, X, numberOfIslands);
+        else
+            Hexes = generateStyledMap(mapStyle, mapSeed != 0 ? mapSeed : DateTimeOffset.Now.ToUnixTimeMilliseconds());
+        if (buildPaths)
+            buildNodesForShortestPath();
         addBurbs(Burbs, numberOfBurbs);
         if (resourceMode == null || resourceMode.Equals(""))
             resourceMode = RESOURCE_MODE_NONE;
@@ -204,7 +237,7 @@ public class Map
     public MapHex[,] generateMap(int height, int width, int numberOfIslands)
     {
         MapHex[,] hexes = new MapHex[height, width];
-        long milliseconds = DateTimeOffset.Now.ToUnixTimeMilliseconds();
+        long milliseconds = noiseSeed != 0 ? noiseSeed : DateTimeOffset.Now.ToUnixTimeMilliseconds();
         for (int liY = 0; liY < height; liY++)
         {
             for (int liX = 0; liX < width; liX++)
@@ -336,6 +369,26 @@ public class Map
             }
         }
         Globals.Log("generateMap(): hexes=" + hexes.GetLength(0) + "," + hexes.GetLength(1));
+        return hexes;
+    }
+
+    // Map styles: hexes from a style recipe (see MapStyles.cs) instead of the Classic generator.
+    private MapHex[,] generateStyledMap(string mapStyle, long seed)
+    {
+        string[,] terrain = MapStyles.GenerateTerrain(mapStyle, Y, X, seed);
+        MapHex[,] hexes = new MapHex[Y, X];
+        for (int liY = 0; liY < Y; liY++)
+        {
+            for (int liX = 0; liX < X; liX++)
+            {
+                MapHex mapHex = new MapHex();
+                mapHex.X = liX;
+                mapHex.Y = liY;
+                mapHex.Terrain = terrain[liY, liX];
+                hexes[liY, liX] = mapHex;
+            }
+        }
+        Globals.Log("generateStyledMap(): style=" + mapStyle + ", seed=" + seed);
         return hexes;
     }
 

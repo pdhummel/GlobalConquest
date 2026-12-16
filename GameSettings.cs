@@ -29,6 +29,10 @@ public class GameSettings
     public bool IsStandaloneServer {get; set;}
     public string UnitPalette {get; set;}
     public String ResourceMode {get;set;}
+    // Map styles (see MapStyles.cs): Classic is the original generator. A seed (not 0) makes the
+    // map repeatable; old saves have neither and load as before.
+    public string MapStyle {get; set;} = MapStyles.CLASSIC;
+    public long MapSeed {get; set;} = 0;
 
     public GameSettings()
     {
